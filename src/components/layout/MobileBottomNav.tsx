@@ -37,10 +37,12 @@ export function MobileBottomNav() {
   return (
     <nav
       aria-label="Mobile primary"
-      className="fixed inset-x-3 bottom-3 z-50 rounded-2xl border border-outline-variant/70 bg-surface-container-lowest/95 px-2 py-1.5 shadow-lift backdrop-blur-xl backdrop-saturate-150 md:hidden"
+      className="fixed inset-x-3 bottom-3 z-50 rounded-2xl border border-outline-variant/40 bg-surface-container-lowest/95 px-2 py-1.5 shadow-lift backdrop-blur-xl backdrop-saturate-150 md:hidden"
       style={{ marginBottom: 'env(safe-area-inset-bottom)' }}
     >
-      <ul className="flex items-center justify-around">
+      {/* Animated moving border beam */}
+      <div className="mobile-nav-beam pointer-events-none absolute -inset-[1px] rounded-2xl" aria-hidden="true" />
+      <ul className="relative z-10 flex items-center justify-around">
         {NAV_ITEMS.map((item) => {
           const active = isActive(item.path);
           return (

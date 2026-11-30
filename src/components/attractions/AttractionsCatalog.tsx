@@ -199,7 +199,52 @@ function formatPrice(item: AttractionItem) {
   return item.priceValue === 0 ? 'Free' : `₵${item.priceValue}`;
 }
 
-function mapAttraction(attraction: ApiAttraction): AttractionItem {
+const FALLBACK_GALLERY = [
+  '/images/Elmina Castle.png',
+  '/images/Boti Falls.png',
+  '/images/Manhyia Palace Museum.png',
+  '/images/Mole National Park.png',
+  '/images/Wli Falls.png',
+  '/images/Independence Square.png',
+  '/images/Aburi Botanical Gardens.png',
+  '/images/Lake Volta.png',
+];
+
+function pickFallbackImage(name: string, region: string, category: string, index = 0): string {
+  const hay = `${name} ${region} ${category}`.toLowerCase();
+  if (hay.includes('elmina') || hay.includes('cape coast') || hay.includes('castle') || hay.includes('fort')) {
+    return encodeURI('/images/Elmina Castle.png');
+  }
+  if (hay.includes('mole') || hay.includes('safari') || hay.includes('savannah') || hay.includes('northern')) {
+    return encodeURI('/images/Mole National Park.png');
+  }
+  if (hay.includes('wli') || hay.includes('volta')) {
+    return encodeURI('/images/Wli Falls.png');
+  }
+  if (hay.includes('boti') || hay.includes('waterfall') || hay.includes('eastern')) {
+    return encodeURI('/images/Boti Falls.png');
+  }
+  if (hay.includes('manhyia') || hay.includes('ashanti') || hay.includes('kumasi') || hay.includes('kente')) {
+    return encodeURI('/images/Manhyia Palace Museum.png');
+  }
+  if (hay.includes('aburi') || hay.includes('botanical') || hay.includes('kakum') || hay.includes('rainforest')) {
+    return encodeURI('/images/Aburi Botanical Gardens.png');
+  }
+  if (hay.includes('accra') || hay.includes('nkrumah') || hay.includes('independence')) {
+    return encodeURI('/images/Independence Square.png');
+  }
+  return encodeURI(FALLBACK_GALLERY[index % FALLBACK_GALLERY.length]);
+}
+
+function safeAttractionImage(raw: string | undefined, name: string, region: string, category: string, index: number): string {
+  if (!raw) return pickFallbackImage(name, region, category, index);
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('/')) return encodeURI(trimmed);
+  if (/^https?:\/\//i.test(trimmed) && !trimmed.includes('example.com')) return trimmed;
+  return pickFallbackImage(name, region, category, index);
+}
+
+function mapAttraction(attraction: ApiAttraction, index = 0): AttractionItem {
   const priceValue = attraction.entry_fee_ghs ?? 0;
   const priceKnown = attraction.entry_fee_ghs !== null;
   const tags = [...new Set([attraction.category, ...attraction.amenities])].filter(Boolean);
@@ -218,7 +263,7 @@ function mapAttraction(attraction: ApiAttraction): AttractionItem {
     priceValue,
     priceKnown,
     priceUnit: '/ person',
-    image: attraction.images[0] || null,
+    image: safeAttractionImage(attraction.images[0], attraction.name, attraction.region, attraction.category, index),
     isAvailable: attraction.is_available,
     alt: attraction.name,
   };
@@ -1184,12 +1229,22 @@ function AttractionCard({
             src={item.image}
             alt={item.alt}
             loading={index > 2 ? 'lazy' : 'eager'}
+            onError={(e) => {
+              const fallback = pickFallbackImage(item.name, item.region, item.category, index);
+              if (e.currentTarget.src !== new URL(fallback, window.location.origin).href) {
+                e.currentTarget.src = fallback;
+              }
+            }}
             className="h-full w-full object-cover"
           />
         ) : (
-          <div className="flex h-full items-center justify-center bg-[radial-gradient(ellipse_at_50%_30%,rgba(126,182,134,.24),transparent_65%),linear-gradient(140deg,#18251b,#283a2b)] text-white/65" aria-hidden="true">
-            <span className="material-symbols-outlined text-[48px]">landscape</span>
-          </div>
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={pickFallbackImage(item.name, item.region, item.category, index)}
+            alt={item.alt}
+            loading={index > 2 ? 'lazy' : 'eager'}
+            className="h-full w-full object-cover"
+          />
         )}
         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-ink/70 via-ink/20 to-transparent" />
 

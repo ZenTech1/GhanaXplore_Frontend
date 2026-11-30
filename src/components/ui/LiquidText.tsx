@@ -122,7 +122,8 @@ export function LiquidText({
         const scene = new THREE.Scene();
         scene.background = null;
 
-        const cameraDistance = 6.5;
+        const getCameraDistance = () => (window.innerWidth < 768 ? 10.5 : 6.5);
+        let cameraDistance = getCameraDistance();
         const aspect = width / height;
         const camera = new THREE.OrthographicCamera(
             -cameraDistance * aspect, cameraDistance * aspect,
@@ -161,6 +162,10 @@ export function LiquidText({
         });
 
         const plane = new THREE.Mesh(geometry, shaderMaterial);
+        const updateMobileTilt = () => {
+            plane.rotation.z = window.innerWidth < 768 ? Math.PI / 8 : 0;
+        };
+        updateMobileTilt();
         scene.add(plane);
 
         const hitPlane = new THREE.Mesh(
@@ -172,8 +177,10 @@ export function LiquidText({
         const raycaster = new THREE.Raycaster();
         const pointer = new THREE.Vector2();
         const interactionRoot = container.closest("footer") ?? container.parentElement ?? container;
+        let lastManualInteraction = 0;
 
         const onPointerMove = (e: PointerEvent) => {
+            lastManualInteraction = performance.now();
             const bounds = container.getBoundingClientRect();
             pointer.x = ((e.clientX - bounds.left) / bounds.width) * 2 - 1;
             pointer.y = -((e.clientY - bounds.top) / bounds.height) * 2 + 1;
@@ -189,12 +196,19 @@ export function LiquidText({
         interactionRoot.addEventListener("pointermove", onPointerMove as EventListener);
         interactionRoot.addEventListener("pointerleave", onPointerLeave as EventListener);
 
+        let autoPulseStart = 0;
+        let nextAutoPulseAt = performance.now() + 900;
+
         const handleResize = () => {
+            updateMobileTilt();
+            cameraDistance = getCameraDistance();
             const r = container.getBoundingClientRect();
             if (r.height === 0) return;
             const a = r.width / r.height;
             camera.left = -cameraDistance * a;
             camera.right = cameraDistance * a;
+            camera.top = cameraDistance;
+            camera.bottom = -cameraDistance;
             camera.updateProjectionMatrix();
             renderer.setSize(r.width, r.height, false);
         };
@@ -202,8 +216,32 @@ export function LiquidText({
         window.addEventListener("resize", handleResize);
 
         let animationId = 0;
+        const RIPPLE_DURATION_MS = 1800;
+        const WAIT_AFTER_RIPPLE_MS = 5000;
+
         const render = () => {
             animationId = requestAnimationFrame(render);
+            const now = performance.now();
+
+            if (window.innerWidth < 768) {
+                if (autoPulseStart === 0 && now >= nextAutoPulseAt && now - lastManualInteraction >= WAIT_AFTER_RIPPLE_MS) {
+                    autoPulseStart = now;
+                }
+                if (autoPulseStart > 0) {
+                    const elapsed = now - autoPulseStart;
+                    if (elapsed < RIPPLE_DURATION_MS) {
+                        const progress = elapsed / RIPPLE_DURATION_MS;
+                        const x = -11 + progress * 22;
+                        const y = Math.sin(progress * Math.PI) * 1.8;
+                        targetDisplacement.set(x, y, 0);
+                    } else {
+                        autoPulseStart = 0;
+                        nextAutoPulseAt = now + WAIT_AFTER_RIPPLE_MS;
+                        targetDisplacement.set(999, 999, 0);
+                    }
+                }
+            }
+
             currentDisplacement.lerp(targetDisplacement, 0.16);
             renderer.render(scene, camera);
         };

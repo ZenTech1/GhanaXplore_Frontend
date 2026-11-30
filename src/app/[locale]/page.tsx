@@ -10,12 +10,15 @@ import { WhyGhanaXplore } from '@/components/home/WhyGhanaXplore';
 import { CommunityExperiences } from '@/components/home/CommunityExperiences';
 import { Testimonials } from '@/components/home/Testimonials';
 import { OperatorCTA } from '@/components/home/OperatorCTA';
+import { OnboardingSplash } from '@/components/home/OnboardingSplash';
 
 export default function HomePage({ params }: { params: { locale: string } }) {
   setRequestLocale(params.locale);
 
   return (
     <div className="bg-surface text-on-surface font-body min-h-screen">
+      <OnboardingSplash />
+
       {/* Top Navbar */}
       <HeaderNav />
 

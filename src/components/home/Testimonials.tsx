@@ -1,6 +1,7 @@
 'use client';
 
 import { Reveal } from '@/components/ui/Reveal';
+import { TestimonialsCard } from '@/components/ui/TestimonialsCard';
 
 const FEATURED = {
   quote:
@@ -121,7 +122,37 @@ export function Testimonials() {
           </div>
         </Reveal>
 
-        <div className="grid gap-8 lg:grid-cols-12 lg:gap-12">
+        {/* Mobile stacked testimonial cards */}
+        <div className="md:hidden -mx-2">
+          <TestimonialsCard
+            items={[
+              {
+                id: 'featured',
+                title: `${FEATURED.name} · ${FEATURED.trip}`,
+                description: `“${FEATURED.quote}”`,
+                image: encodeURI('/images/Mole National Park.png'),
+              },
+              ...VOICES.map((v, idx) => ({
+                id: v.name,
+                title: `${v.name} · ${v.trip}`,
+                description: `“${v.quote}”`,
+                image: encodeURI(
+                  idx === 0
+                    ? '/images/Lake Volta.png'
+                    : idx === 1
+                      ? '/images/Elmina Castle.png'
+                      : '/images/Wli Falls.png',
+                ),
+              })),
+            ]}
+            autoPlay
+            autoPlayInterval={4000}
+            className="px-2 py-4"
+          />
+        </div>
+
+        {/* Desktop editorial layout */}
+        <div className="hidden md:grid gap-8 lg:grid-cols-12 lg:gap-12">
           {/* Featured quote */}
           <Reveal as="figure" className="lg:col-span-7">
             <div className="relative overflow-hidden rounded-3xl border border-brown/30 bg-gradient-to-br from-ink via-ink-soft to-brown-deep p-8 shadow-lift md:p-10">

@@ -768,6 +768,39 @@
   }
 }
 
+/* Mobile navbar animated moving border beam */
+@property --beam-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@keyframes mobile-nav-beam-spin {
+  to {
+    --beam-angle: 360deg;
+  }
+}
+
+.mobile-nav-beam {
+  padding: 2px;
+  border-radius: inherit;
+  background: conic-gradient(
+    from var(--beam-angle),
+    transparent 0deg,
+    transparent 240deg,
+    #0b6623 280deg,
+    #f5b700 322deg,
+    #ea6a15 352deg,
+    transparent 360deg
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  animation: mobile-nav-beam-spin 3.6s linear infinite;
+}
+
 .glass-effect {
   backdrop-filter: blur(16px) saturate(1.4);
   -webkit-backdrop-filter: blur(16px) saturate(1.4);
