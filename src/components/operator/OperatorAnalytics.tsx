@@ -1,62 +1,224 @@
 'use client';
 
 import Link from 'next/link';
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { PageHeading, PortalShell } from '@/components/portal/PortalShell';
+import { CountUp } from '@/components/ui/CountUp';
+
+/* ------------------------------------------------------------------ */
+/*  Demo data (deterministic — anchored to Thu 24 Oct 2024)            */
+/* ------------------------------------------------------------------ */
 
 type Period = '7D' | '30D' | '90D' | '1Y';
-type ChartMode = 'Monthly' | 'Weekly';
+type Origin = 'Domestic' | 'International';
 
-const periodStats: Record<Period, { revenue: string; bookings: string; partySize: string; visitors: string; conversion: string }> = {
-  '7D': { revenue: '₵42.8k', bookings: '842', partySize: '3.4', visitors: '4,208', conversion: '18.2%' },
-  '30D': { revenue: '₵182.4k', bookings: '3,428', partySize: '3.5', visitors: '12,840', conversion: '18.6%' },
-  '90D': { revenue: '₵523k', bookings: '9,650', partySize: '3.6', visitors: '28,120', conversion: '19.1%' },
-  '1Y': { revenue: '₵1.28M', bookings: '23,804', partySize: '3.7', visitors: '42,804', conversion: '18.2%' },
-};
+const ANCHOR = new Date('2024-10-24T12:00:00');
 
-const weeklyTrend = {
-  labels: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
-  values: [40, 65, 50, 85, 60, 100, 75],
-};
-
-const monthlyTrend = {
-  labels: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
-  values: [60, 45, 70, 55, 85, 65, 40, 90, 75, 60, 50, 80],
-};
-
-const attractions = [
-  { name: 'Kakum National Park', bookings: '15,600', revenue: '₵624,000', rating: '4.9', trend: 'flat' },
-  { name: 'Cape Coast Castle', bookings: '12,450', revenue: '₵498,000', rating: '4.8', trend: 'up' },
-  { name: 'Elmina Castle Tour', bookings: '8,210', revenue: '₵164,200', rating: '4.5', trend: 'up' },
+const PERIODS: { value: Period; label: string; long: string; compare: string }[] = [
+  { value: '7D', label: '7D', long: 'Last 7 days', compare: 'vs previous 7 days' },
+  { value: '30D', label: '30D', long: 'Last 30 days', compare: 'vs previous 30 days' },
+  { value: '90D', label: '90D', long: 'Last 90 days', compare: 'vs previous quarter' },
+  { value: '1Y', label: '12M', long: 'Last 12 months', compare: 'vs previous year' },
 ];
 
-const markets = [
-  { name: 'USA', share: 32 },
-  { name: 'UK', share: 24 },
-  { name: 'Nigeria', share: 18 },
-  { name: 'Germany', share: 12 },
+interface Kpis {
+  revenue: number;
+  bookings: number;
+  visitors: number;
+  conversion: number;
+  deltas: { revenue: number; bookings: number; visitors: number; conversion: number };
+}
+
+const KPIS: Record<Period, Kpis> = {
+  '7D': { revenue: 42_800, bookings: 248, visitors: 842, conversion: 18.2, deltas: { revenue: 12.4, bookings: 8.1, visitors: 9.6, conversion: -0.4 } },
+  '30D': { revenue: 182_400, bookings: 1_046, visitors: 3_428, conversion: 18.6, deltas: { revenue: 9.8, bookings: 6.3, visitors: 7.2, conversion: 0.6 } },
+  '90D': { revenue: 523_000, bookings: 3_010, visitors: 9_650, conversion: 19.1, deltas: { revenue: 14.2, bookings: 11.0, visitors: 12.5, conversion: 1.1 } },
+  '1Y': { revenue: 1_280_000, bookings: 7_120, visitors: 23_804, conversion: 18.2, deltas: { revenue: 22.1, bookings: 18.4, visitors: 21.0, conversion: -0.3 } },
+};
+
+/** Day-of-week demand (Sun → Sat). Weekends carry the canopy walk. */
+const WEEKDAY_WEIGHT = [1.35, 0.8, 0.78, 0.85, 0.9, 1.1, 1.45];
+const WEEKDAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+/** Seasonality Nov → Oct: December homecoming and the July/August diaspora summer. */
+const MONTH_WEIGHT = [0.9, 1.5, 1.0, 0.75, 0.85, 1.0, 0.8, 0.85, 1.2, 1.3, 0.9, 0.95];
+
+interface SeriesPoint {
+  label: string;
+  long: string;
+  value: number;
+  prev: number;
+}
+
+function addDays(date: Date, days: number) {
+  const d = new Date(date);
+  d.setDate(d.getDate() + days);
+  return d;
+}
+
+const fmt = (date: Date, options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat('en-GB', options).format(date);
+
+function buildSeries(period: Period): SeriesPoint[] {
+  const { revenue, deltas } = KPIS[period];
+  const previousTotal = revenue / (1 + deltas.revenue / 100);
+  let raw: { label: string; long: string; w: number; pw: number }[] = [];
+
+  const wave = (i: number, phase: number) => 1 + 0.12 * Math.sin(i * 0.9 + phase) + 0.06 * Math.cos(i * 2.1 + phase);
+
+  if (period === '7D' || period === '30D') {
+    const days = period === '7D' ? 7 : 30;
+    raw = Array.from({ length: days }, (_, index) => {
+      const date = addDays(ANCHOR, index - days + 1);
+      const weight = WEEKDAY_WEIGHT[date.getDay()];
+      return {
+        label: period === '7D' ? fmt(date, { weekday: 'short' }) : fmt(date, { day: 'numeric', month: 'short' }),
+        long: fmt(date, { weekday: 'long', day: 'numeric', month: 'short' }),
+        w: weight * wave(index, 0.3) * (1 + index / days / 6),
+        pw: weight * wave(index, 1.7),
+      };
+    });
+  } else if (period === '90D') {
+    raw = Array.from({ length: 13 }, (_, index) => {
+      const start = addDays(ANCHOR, (index - 12) * 7 - 6);
+      return {
+        label: fmt(start, { day: 'numeric', month: 'short' }),
+        long: `Week of ${fmt(start, { day: 'numeric', month: 'long' })}`,
+        w: wave(index, 0.5) * (index > 2 && index < 6 ? 1.25 : 1) * (1 + index / 40),
+        pw: wave(index, 2.2),
+      };
+    });
+  } else {
+    raw = Array.from({ length: 12 }, (_, index) => {
+      const date = new Date(2023, 10 + index, 1);
+      return {
+        label: fmt(date, { month: 'short' }),
+        long: fmt(date, { month: 'long', year: 'numeric' }),
+        w: MONTH_WEIGHT[index] * wave(index, 0.2) * (1 + index / 50),
+        pw: MONTH_WEIGHT[index] * wave(index, 1.4) * 0.97,
+      };
+    });
+  }
+
+  const sum = raw.reduce((t, r) => t + r.w, 0);
+  const prevSum = raw.reduce((t, r) => t + r.pw, 0);
+  return raw.map((r) => ({
+    label: r.label,
+    long: r.long,
+    value: Math.round((r.w / sum) * revenue),
+    prev: Math.round((r.pw / prevSum) * previousTotal),
+  }));
+}
+
+const SERIES: Record<Period, SeriesPoint[]> = {
+  '7D': buildSeries('7D'),
+  '30D': buildSeries('30D'),
+  '90D': buildSeries('90D'),
+  '1Y': buildSeries('1Y'),
+};
+
+const ATTRACTIONS = [
+  { name: 'Kakum National Park', region: 'Central', bookings: 2_640, revenue: 486_000, rating: 4.9, delta: 4.2 },
+  { name: 'Cape Coast Castle', region: 'Central', bookings: 2_105, revenue: 389_400, rating: 4.8, delta: 11.6 },
+  { name: 'Elmina Castle', region: 'Central', bookings: 1_210, revenue: 198_200, rating: 4.5, delta: 7.9 },
+  { name: 'Wli Falls', region: 'Volta', bookings: 698, revenue: 121_600, rating: 4.7, delta: -2.1 },
+  { name: 'Mole National Park', region: 'Savannah', bookings: 467, revenue: 84_800, rating: 4.6, delta: 18.3 },
 ];
 
-const regions = [
-  { name: 'Greater Accra', visits: '28,400', value: 85 },
-  { name: 'Central Region', visits: '18,900', value: 70 },
-  { name: 'Ashanti Region', visits: '12,100', value: 55 },
-  { name: 'Volta Region', visits: '7,500', value: 35 },
-  { name: 'Northern Region', visits: '4,200', value: 25 },
+const ORIGINS: Record<Origin, { label: string; share: number }[]> = {
+  Domestic: [
+    { label: 'Greater Accra', share: 41 },
+    { label: 'Ashanti', share: 22 },
+    { label: 'Central', share: 14 },
+    { label: 'Volta', share: 8 },
+    { label: 'Western', share: 7 },
+    { label: 'Other regions', share: 8 },
+  ],
+  International: [
+    { label: 'United States', share: 32 },
+    { label: 'United Kingdom', share: 24 },
+    { label: 'Nigeria', share: 18 },
+    { label: 'Germany', share: 12 },
+    { label: 'Netherlands', share: 6 },
+    { label: 'Elsewhere', share: 8 },
+  ],
+};
+const DOMESTIC_SHARE = 62;
+
+const TRAFFIC = [
+  { label: 'Google search', share: 38 },
+  { label: 'Instagram', share: 22 },
+  { label: 'Direct & app', share: 17 },
+  { label: 'TripAdvisor', share: 12 },
+  { label: 'Partner hotels', share: 7 },
+  { label: 'Other', share: 4 },
 ];
 
-function Icon({ name, className = '' }: { name: string; className?: string }) {
-  return <span aria-hidden="true" className={`material-symbols-outlined ${className}`}>{name}</span>;
+const PAYMENTS = [
+  { label: 'Mobile Money', share: 65, meta: 'MTN, Telecel, AT' },
+  { label: 'Card & online', share: 25, meta: 'Visa, Mastercard, GhanaPay' },
+  { label: 'Cash at the gate', share: 10, meta: 'Walk-ins' },
+];
+
+/* ------------------------------------------------------------------ */
+/*  Formatting helpers                                                 */
+/* ------------------------------------------------------------------ */
+
+function Icon({ name, className = '', filled = false }: { name: string; className?: string; filled?: boolean }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={`material-symbols-outlined ${className}`}
+      style={filled ? { fontVariationSettings: "'FILL' 1" } : undefined}
+    >
+      {name}
+    </span>
+  );
+}
+
+function compactCedi(value: number) {
+  if (value >= 1_000_000) return `₵${(value / 1_000_000).toFixed(2)}M`;
+  if (value >= 10_000) return `₵${Math.round(value / 1000)}k`;
+  if (value >= 1_000) return `₵${(value / 1000).toFixed(1)}k`;
+  return `₵${Math.round(value)}`;
+}
+
+function fullCedi(value: number) {
+  return `₵${Math.round(value).toLocaleString('en-GH')}`;
+}
+
+function niceStep(raw: number) {
+  const pow = 10 ** Math.floor(Math.log10(raw));
+  const n = raw / pow;
+  return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * pow;
+}
+
+function smoothPath(points: [number, number][]) {
+  if (points.length < 2) return '';
+  const r = (n: number) => Math.round(n * 10) / 10;
+  let d = `M${r(points[0][0])},${r(points[0][1])}`;
+  for (let i = 0; i < points.length - 1; i++) {
+    const p0 = points[i - 1] ?? points[i];
+    const p1 = points[i];
+    const p2 = points[i + 1];
+    const p3 = points[i + 2] ?? p2;
+    const c1x = p1[0] + (p2[0] - p0[0]) / 6;
+    const c1y = p1[1] + (p2[1] - p0[1]) / 6;
+    const c2x = p2[0] - (p3[0] - p1[0]) / 6;
+    const c2y = p2[1] - (p3[1] - p1[1]) / 6;
+    d += ` C${r(c1x)},${r(c1y)} ${r(c2x)},${r(c2y)} ${r(p2[0])},${r(p2[1])}`;
+  }
+  return d;
 }
 
 function downloadCsv(period: Period) {
-  const stats = periodStats[period];
-  const rows = [
+  const stats = KPIS[period];
+  const label = PERIODS.find((p) => p.value === period)?.long ?? period;
+  const rows: string[][] = [
     ['Metric', 'Value', 'Period'],
-    ['Total Revenue', stats.revenue, period],
-    ['Total Bookings', stats.bookings, period],
-    ['Average Party Size', stats.partySize, period],
-    ['Total Visitors', stats.visitors, period],
-    ...attractions.map((item) => [`Attraction revenue: ${item.name}`, item.revenue, period]),
+    ['Revenue (GHS)', String(stats.revenue), label],
+    ['Bookings', String(stats.bookings), label],
+    ['Visitors', String(stats.visitors), label],
+    ['Conversion rate (%)', stats.conversion.toFixed(1), label],
+    ...SERIES[period].map((point) => [`Revenue: ${point.long}`, String(point.value), label]),
   ];
   const csv = rows.map((row) => row.map((value) => `"${value.replace(/"/g, '""')}"`).join(',')).join('\n');
   const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
@@ -67,454 +229,843 @@ function downloadCsv(period: Period) {
   window.setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
-function RevenueChart({ labels, values, mobile = false }: { labels: string[]; values: number[]; mobile?: boolean }) {
-  if (mobile) {
-    return (
-      <div className="overflow-x-auto pb-3 -mx-2 px-2">
-        <div className="flex h-40 min-w-[500px] items-end gap-3">
-          {labels.map((label, index) => (
-            <div key={label} className="flex h-full flex-1 flex-col items-center gap-2">
-              <span className="flex-1" />
-              <div
-                className={`w-full rounded-t-lg transition-all duration-500 ${index === 5 ? 'bg-primary shadow-[0_-4px_12px_rgba(13,99,27,0.15)]' : index % 2 === 0 ? 'bg-primary/10' : 'bg-primary/20'}`}
-                style={{ height: `${values[index]}%` }}
-              />
-              <span className={`text-label-sm ${index === 5 ? 'font-bold' : ''} text-on-surface-variant`}>{label}</span>
-            </div>
-          ))}
-        </div>
-      </div>
-    );
-  }
+/* ------------------------------------------------------------------ */
+/*  Small hooks & primitives                                           */
+/* ------------------------------------------------------------------ */
 
-  const points = values.map((value, index) => {
-    const x = Math.round((index / Math.max(values.length - 1, 1)) * 1000);
-    const y = Math.round(350 - value * 3.1);
-    return `${x},${y}`;
-  });
-  const areaPath = `M 0 400 L ${points.join(' L ')} L 1000 400 Z`;
+/** Flips to true two frames after mount so CSS transitions can run from their initial state. */
+function useMounted() {
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    let inner = 0;
+    const outer = requestAnimationFrame(() => {
+      inner = requestAnimationFrame(() => setMounted(true));
+    });
+    return () => {
+      cancelAnimationFrame(outer);
+      cancelAnimationFrame(inner);
+    };
+  }, []);
+  return mounted;
+}
 
+function useElementWidth<T extends HTMLElement>() {
+  const ref = useRef<T>(null);
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    setWidth(node.getBoundingClientRect().width);
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  return [ref, width] as const;
+}
+
+function useToast() {
+  const [toast, setToast] = useState<{ id: number; message: string } | null>(null);
+  const show = useCallback((message: string) => setToast({ id: Date.now(), message }), []);
+  const dismiss = useCallback(() => setToast(null), []);
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), 3800);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+  return { toast, show, dismiss };
+}
+
+function Toast({ toast, onDismiss }: { toast: { id: number; message: string } | null; onDismiss: () => void }) {
   return (
-    <div>
-      <div className="relative h-[320px] w-full overflow-hidden rounded-xl bg-gradient-to-t from-surface-container/20 to-transparent sm:h-[380px]">
-        <svg viewBox="0 0 1000 400" preserveAspectRatio="none" className="absolute inset-0 h-full w-full" role="img" aria-label="Revenue trend area chart">
-          <defs>
-            <linearGradient id="revenue-chart-fill" x1="0" x2="0" y1="0" y2="1">
-              <stop offset="0%" stopColor="#0d631b" stopOpacity=".28" />
-              <stop offset="100%" stopColor="#0d631b" stopOpacity="0" />
-            </linearGradient>
-          </defs>
-          {[100, 180, 260, 340].map((y) => <line key={y} x1="0" x2="1000" y1={y} y2={y} stroke="#bfcaba" strokeDasharray="5 8" strokeOpacity=".35" />)}
-          <path d={areaPath} fill="url(#revenue-chart-fill)" />
-          <polyline points={points.join(' ')} fill="none" stroke="#0d631b" strokeWidth="4" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
-          {points.map((point, index) => {
-            const [cx, cy] = point.split(',');
-            return <circle key={labels[index]} cx={cx} cy={cy} r="5" fill="#0d631b" stroke="white" strokeWidth="3" vectorEffect="non-scaling-stroke" />;
-          })}
-        </svg>
-        <span className="absolute right-4 top-4 rounded-lg bg-on-surface px-3 py-2 text-xs font-semibold text-on-primary">
-          GH₵ 142k
-        </span>
-      </div>
-      <div className="mt-4 flex justify-between px-1 text-label-sm text-outline">
-        {labels.filter((_, index) => index % Math.ceil(labels.length / 6) === 0).map((label) => <span key={label}>{label}</span>)}
-      </div>
+    <div
+      aria-live="polite"
+      className="pointer-events-none fixed inset-x-0 bottom-4 z-[80] flex justify-center px-4 print:hidden sm:bottom-6 sm:left-auto sm:right-6 sm:justify-end"
+    >
+      {toast && (
+        <div
+          key={toast.id}
+          role="status"
+          className="pointer-events-auto flex w-full max-w-sm animate-slide-in-right items-center gap-3 rounded-xl bg-ink py-3 pl-4 pr-2 text-[14px] text-white shadow-lift"
+        >
+          <Icon name="check_circle" filled className="text-[20px] text-secondary-container" />
+          <span className="flex-1">{toast.message}</span>
+          <button
+            type="button"
+            onClick={onDismiss}
+            aria-label="Dismiss notification"
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-white/60 transition-colors hover:bg-white/10 hover:text-white"
+          >
+            <Icon name="close" className="text-[18px]" />
+          </button>
+        </div>
+      )}
     </div>
   );
 }
 
-export function OperatorAnalytics() {
-  const [period, setPeriod] = useState<Period>('7D');
-  const [chartMode, setChartMode] = useState<ChartMode>('Monthly');
-  const [notice, setNotice] = useState('');
-  const stats = periodStats[period];
+function Segmented<T extends string>({
+  label,
+  options,
+  value,
+  onChange,
+  size = 'md',
+}: {
+  label: string;
+  options: { value: T; label: string }[];
+  value: T;
+  onChange: (value: T) => void;
+  size?: 'sm' | 'md';
+}) {
+  const listRef = useRef<HTMLDivElement>(null);
+  const [indicator, setIndicator] = useState<{ left: number; width: number } | null>(null);
 
-  const chartData = useMemo(
-    () => (chartMode === 'Monthly' ? monthlyTrend : weeklyTrend),
-    [chartMode],
-  );
+  const measure = useCallback(() => {
+    const active = Array.from(listRef.current?.querySelectorAll<HTMLButtonElement>('button[data-value]') ?? []).find(
+      (button) => button.dataset.value === value,
+    );
+    if (active) setIndicator({ left: active.offsetLeft, width: active.offsetWidth });
+  }, [value]);
 
-  const navigation = [
-    { label: 'Dashboard', icon: 'dashboard', href: '/dashboard' },
-    { label: 'Attractions', icon: 'map', href: '/operator/attractions' },
-    { label: 'Bookings', icon: 'book_online', href: '/operator/bookings' },
-    { label: 'Analytics', icon: 'analytics', href: '/operator/analytics' },
-  ];
-
-  const mobileNavigation = [
-    ...navigation,
-    { label: 'Settings', icon: 'settings', href: '/operator/settings' },
-  ];
+  useEffect(() => {
+    measure();
+    window.addEventListener('resize', measure);
+    document.fonts?.ready.then(measure).catch(() => undefined);
+    return () => window.removeEventListener('resize', measure);
+  }, [measure]);
 
   return (
-    <div className="min-h-screen bg-surface text-on-surface">
-      <aside className="fixed inset-y-0 left-0 z-50 hidden w-64 flex-col border-r border-outline-variant/20 bg-surface md:flex">
-        <Link href="/dashboard" className="flex h-16 shrink-0 flex-col justify-center border-b border-outline-variant/10 px-6">
-          <span className="font-display-lg-mobile text-2xl tracking-tight text-primary">GhanaXplore</span>
-          <span className="-mt-1 text-[10px] font-semibold uppercase tracking-widest text-secondary">Operator</span>
-        </Link>
-        <nav aria-label="Operator navigation" className="flex-1 space-y-2 overflow-y-auto px-4 py-6">
-          {navigation.map((item) => {
-            const active = item.label === 'Analytics';
-            return (
-              <Link
-                key={item.label}
-                href={item.href}
-                aria-current={active ? 'page' : undefined}
-                className={`flex items-center gap-3 rounded-xl px-4 py-3 font-label-lg transition-colors ${
-                  active
-                    ? 'bg-secondary-container text-on-secondary-container'
-                    : 'text-on-surface-variant hover:bg-surface-container'
-                }`}
-              >
-                <Icon name={item.icon} />
-                {item.label}
-              </Link>
-            );
-          })}
-          <Link href="/operator/settings" className="flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left font-label-lg text-on-surface-variant transition-colors hover:bg-surface-container">
-            <Icon name="settings" />
-            Settings
-          </Link>
-        </nav>
-      </aside>
+    <div ref={listRef} role="group" aria-label={label} className="relative inline-flex items-center rounded-xl bg-surface-container p-1">
+      {indicator && (
+        <span
+          aria-hidden="true"
+          className="absolute bottom-1 top-1 rounded-lg bg-surface-container-lowest shadow-soft transition-[left,width] duration-500 ease-out-expo"
+          style={{ left: indicator.left, width: indicator.width }}
+        />
+      )}
+      {options.map((option) => {
+        const active = option.value === value;
+        return (
+          <button
+            key={option.value}
+            type="button"
+            data-value={option.value}
+            aria-pressed={active}
+            onClick={() => onChange(option.value)}
+            className={`tabular relative z-10 flex-1 rounded-lg font-medium transition-colors duration-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${
+              size === 'sm' ? 'px-3 py-1 text-[12px]' : 'px-3.5 py-1.5 text-[13px]'
+            } ${active ? 'text-on-surface' : 'text-on-surface-variant hover:text-on-surface'}`}
+          >
+            {option.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
-      <div className="min-h-screen md:ml-64">
-        <header className="fixed inset-x-0 top-0 z-40 bg-surface/90 pt-safe shadow-[0_1px_8px_rgba(0,0,0,0.04)] backdrop-blur-xl md:left-64">
-          <div className="flex h-16 items-center justify-between px-4 sm:px-6 lg:px-8">
-            <button type="button" aria-label="Open operator menu" onClick={() => setNotice('Use the navigation bar to visit other operator pages.')} className="flex h-11 w-11 items-center justify-center md:hidden">
-              <Icon name="menu" />
-            </button>
-            <div className="flex flex-col items-center md:hidden">
-              <span className="font-display-lg-mobile text-2xl tracking-tight text-primary">GhanaXplore</span>
-              <span className="-mt-1 text-[10px] font-semibold uppercase tracking-widest text-secondary">Operator</span>
+function Delta({ value, unit = '%' }: { value: number; unit?: string }) {
+  const up = value >= 0;
+  return (
+    <span
+      className={`tabular inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[12px] font-medium ${
+        up ? 'bg-primary/10 text-primary' : 'bg-error/10 text-error'
+      }`}
+    >
+      <Icon name={up ? 'arrow_upward' : 'arrow_downward'} className="text-[13px]" />
+      <span className="sr-only">{up ? 'Up' : 'Down'}</span>
+      {Math.abs(value).toFixed(1)}
+      {unit}
+    </span>
+  );
+}
+
+function Sparkline({ values }: { values: number[] }) {
+  const mounted = useMounted();
+  const w = 96;
+  const h = 28;
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const points = values.map((v, i) => [(i / (values.length - 1)) * w, h - 2 - ((v - min) / (max - min || 1)) * (h - 4)] as [number, number]);
+  return (
+    <svg viewBox={`0 0 ${w} ${h}`} className="h-7 w-24 overflow-visible" aria-hidden="true">
+      <path
+        d={smoothPath(points)}
+        fill="none"
+        stroke="#0b6623"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+        pathLength={1}
+        strokeDasharray={1}
+        strokeDashoffset={mounted ? 0 : 1}
+        style={{ transition: 'stroke-dashoffset 1.4s cubic-bezier(0.16, 1, 0.3, 1) 300ms' }}
+      />
+      <circle cx={points[points.length - 1][0]} cy={points[points.length - 1][1]} r="2.5" fill="#0b6623" className={`transition-opacity delay-1000 duration-500 ${mounted ? 'opacity-100' : 'opacity-0'}`} />
+    </svg>
+  );
+}
+
+function ShareBars({ items, accentFirst = false }: { items: { label: string; share: number; meta?: string }[]; accentFirst?: boolean }) {
+  const mounted = useMounted();
+  const max = Math.max(...items.map((item) => item.share));
+  return (
+    <ul className="space-y-3.5">
+      {items.map((item, index) => (
+        <li key={item.label}>
+          <div className="mb-1.5 flex items-baseline justify-between gap-3 text-[14px]">
+            <span className="min-w-0 truncate text-on-surface">
+              {item.label}
+              {item.meta && <span className="ml-2 text-[12px] text-outline">{item.meta}</span>}
+            </span>
+            <span className="tabular shrink-0 font-medium text-on-surface">{item.share}%</span>
+          </div>
+          <div className="h-1.5 overflow-hidden rounded-full bg-surface-container">
+            <div
+              className={`h-full rounded-full transition-[width] duration-1000 ease-out-expo ${
+                accentFirst && index === 0 ? 'bg-primary' : 'bg-primary/55'
+              }`}
+              style={{ width: mounted ? `${(item.share / max) * 100}%` : '0%', transitionDelay: `${index * 70}ms` }}
+            />
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/*  Revenue area chart (pure SVG)                                      */
+/* ------------------------------------------------------------------ */
+
+function RevenueChart({ data, compareLabel }: { data: SeriesPoint[]; compareLabel: string }) {
+  const [wrapRef, width] = useElementWidth<HTMLDivElement>();
+  const [drawn, setDrawn] = useState(false);
+  const [hover, setHover] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (width === 0 || drawn) return;
+    let inner = 0;
+    const outer = requestAnimationFrame(() => {
+      inner = requestAnimationFrame(() => setDrawn(true));
+    });
+    return () => {
+      cancelAnimationFrame(outer);
+      cancelAnimationFrame(inner);
+    };
+  }, [width, drawn]);
+
+  const height = width < 520 ? 220 : 280;
+  const pad = { top: 28, right: 12, bottom: 30, left: 44 };
+  const innerW = Math.max(0, width - pad.left - pad.right);
+  const innerH = height - pad.top - pad.bottom;
+
+  const geometry = useMemo(() => {
+    const maxValue = Math.max(...data.map((d) => Math.max(d.value, d.prev)));
+    const step = niceStep(maxValue / 4);
+    const yMax = step * Math.ceil((maxValue * 1.08) / step);
+    const ticks = Array.from({ length: Math.round(yMax / step) + 1 }, (_, i) => i * step);
+    const x = (i: number) => pad.left + (data.length === 1 ? innerW / 2 : (i / (data.length - 1)) * innerW);
+    const y = (v: number) => pad.top + innerH - (v / yMax) * innerH;
+    const line = data.map((d, i) => [x(i), y(d.value)] as [number, number]);
+    const prevLine = data.map((d, i) => [x(i), y(d.prev)] as [number, number]);
+    const linePath = smoothPath(line);
+    const areaPath = `${linePath} L${x(data.length - 1)},${pad.top + innerH} L${x(0)},${pad.top + innerH} Z`;
+    const peakIndex = data.reduce((best, d, i) => (d.value > data[best].value ? i : best), 0);
+    const labelCount = width < 520 ? 4 : 7;
+    const every = Math.max(1, Math.ceil(data.length / labelCount));
+    const xLabels = data.map((_, i) => i).filter((i) => i % every === 0 || i === data.length - 1).filter((i, idx, arr) => {
+      // Drop a label that would collide with the final one.
+      const next = arr[idx + 1];
+      return next === undefined || next - i >= every * 0.6;
+    });
+    return { ticks, x, y, line, linePath, areaPath, prevPath: smoothPath(prevLine), peakIndex, xLabels };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, innerW, innerH, width]);
+
+  const indexFromX = (clientX: number, rect: DOMRect) => {
+    const rel = clientX - rect.left - pad.left;
+    const i = Math.round((rel / Math.max(innerW, 1)) * (data.length - 1));
+    return Math.min(data.length - 1, Math.max(0, i));
+  };
+
+  const onKeyDown = (event: ReactKeyboardEvent<SVGSVGElement>) => {
+    if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+      event.preventDefault();
+      setHover((current) => {
+        const base = current ?? (event.key === 'ArrowRight' ? -1 : data.length);
+        return Math.min(data.length - 1, Math.max(0, base + (event.key === 'ArrowRight' ? 1 : -1)));
+      });
+    }
+    if (event.key === 'Escape') setHover(null);
+  };
+
+  const peak = data[geometry.peakIndex];
+  const hovered = hover !== null ? data[hover] : null;
+  const tipX = hover !== null ? geometry.x(hover) : 0;
+  const tipY = hovered ? geometry.y(hovered.value) : 0;
+  const tipLeft = Math.min(Math.max(tipX, 84), Math.max(width - 84, 84));
+  const tipBelow = tipY < 96;
+
+  return (
+    <div ref={wrapRef} className="relative w-full select-none" style={{ height }}>
+      {width > 0 && (
+        <svg
+          width={width}
+          height={height}
+          className="block touch-pan-y overflow-visible rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
+          role="img"
+          aria-label={`Revenue area chart. Peak ${fullCedi(peak.value)} on ${peak.long}. Use left and right arrow keys to inspect points.`}
+          tabIndex={0}
+          onKeyDown={onKeyDown}
+          onBlur={() => setHover(null)}
+          onPointerMove={(event) => setHover(indexFromX(event.clientX, event.currentTarget.getBoundingClientRect()))}
+          onPointerLeave={() => setHover(null)}
+        >
+          <defs>
+            <linearGradient id="ghx-revenue-fill" x1="0" x2="0" y1="0" y2="1">
+              <stop offset="0%" stopColor="#0b6623" stopOpacity="0.18" />
+              <stop offset="100%" stopColor="#0369a1" stopOpacity="0" />
+            </linearGradient>
+          </defs>
+
+          {/* Gridlines + y labels */}
+          {geometry.ticks.map((tick) => (
+            <g key={tick} className="text-outline-variant">
+              <line
+                x1={pad.left}
+                x2={width - pad.right}
+                y1={geometry.y(tick)}
+                y2={geometry.y(tick)}
+                stroke="currentColor"
+                strokeOpacity={tick === 0 ? 1 : 0.55}
+                strokeDasharray={tick === 0 ? undefined : '2 4'}
+              />
+              <text x={pad.left - 10} y={geometry.y(tick)} dy="0.32em" textAnchor="end" className="fill-outline text-[11px] tabular">
+                {tick === 0 ? '0' : compactCedi(tick)}
+              </text>
+            </g>
+          ))}
+
+          {/* x labels */}
+          {geometry.xLabels.map((i) => (
+            <text
+              key={i}
+              x={geometry.x(i)}
+              y={height - 8}
+              textAnchor={i === 0 ? 'start' : i === data.length - 1 ? 'end' : 'middle'}
+              className={`text-[11px] transition-colors ${hover === i ? 'fill-on-surface' : 'fill-outline'}`}
+            >
+              {data[i].label}
+            </text>
+          ))}
+
+          {/* Previous period */}
+          <path
+            d={geometry.prevPath}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeDasharray="4 4"
+            className={`text-outline transition-opacity delay-500 duration-700 ${drawn ? 'opacity-60' : 'opacity-0'}`}
+          />
+
+          {/* Area + line */}
+          <path
+            d={geometry.areaPath}
+            fill="url(#ghx-revenue-fill)"
+            className={`transition-opacity delay-300 duration-1000 ${drawn ? 'opacity-100' : 'opacity-0'}`}
+          />
+          <path
+            d={geometry.linePath}
+            fill="none"
+            stroke="#0b6623"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            pathLength={1}
+            strokeDasharray={1}
+            strokeDashoffset={drawn ? 0 : 1}
+            style={{ transition: 'stroke-dashoffset 1.6s cubic-bezier(0.16, 1, 0.3, 1)' }}
+          />
+
+          {/* Peak highlight with direct label */}
+          <g className={`transition-opacity delay-700 duration-500 ${drawn && hover === null ? 'opacity-100' : 'opacity-0'}`}>
+            <circle cx={geometry.x(geometry.peakIndex)} cy={geometry.y(peak.value)} r="5" fill="#f5b700" stroke="#ffffff" strokeWidth="2" />
+            <text
+              x={geometry.x(geometry.peakIndex)}
+              y={geometry.y(peak.value) - 12}
+              textAnchor={geometry.peakIndex < 2 ? 'start' : geometry.peakIndex > data.length - 3 ? 'end' : 'middle'}
+              className="fill-on-surface text-[12px] font-medium tabular"
+            >
+              Peak {compactCedi(peak.value)}
+            </text>
+          </g>
+
+          {/* Hover crosshair */}
+          {hovered && hover !== null && (
+            <g pointerEvents="none">
+              <line x1={tipX} x2={tipX} y1={pad.top - 8} y2={pad.top + innerH} stroke="#0d120e" strokeOpacity="0.18" />
+              <circle cx={tipX} cy={geometry.y(hovered.prev)} r="3.5" fill="#ffffff" stroke="currentColor" strokeWidth="1.5" className="text-outline" />
+              <circle cx={tipX} cy={tipY} r="5" fill="#0b6623" stroke="#ffffff" strokeWidth="2" />
+            </g>
+          )}
+
+          {/* Hit area */}
+          <rect x={pad.left} y={0} width={innerW} height={height} fill="transparent" />
+        </svg>
+      )}
+
+      {hovered && (
+        <div
+          className="pointer-events-none absolute z-10 w-[168px] rounded-xl border border-outline-variant/70 bg-surface-container-lowest px-3 py-2.5 shadow-lift transition-[left,top] duration-150 ease-out"
+          style={{
+            left: tipLeft,
+            top: tipBelow ? tipY + 14 : tipY - 14,
+            transform: `translate(-50%, ${tipBelow ? '0' : '-100%'})`,
+          }}
+        >
+          <p className="text-[12px] text-on-surface-variant">{hovered.long}</p>
+          <p className="tabular mt-0.5 text-[16px] font-semibold text-on-surface">{fullCedi(hovered.value)}</p>
+          <div className="mt-1.5 flex items-center justify-between gap-2 border-t border-outline-variant/60 pt-1.5 text-[12px]">
+            <span className="tabular text-outline">
+              {compareLabel} {compactCedi(hovered.prev)}
+            </span>
+            <span className={`tabular font-medium ${hovered.value >= hovered.prev ? 'text-primary' : 'text-error'}`}>
+              {hovered.value >= hovered.prev ? '+' : '−'}
+              {Math.abs(((hovered.value - hovered.prev) / hovered.prev) * 100).toFixed(0)}%
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* Accessible data table */}
+      <table className="sr-only">
+        <caption>Revenue by interval</caption>
+        <thead>
+          <tr>
+            <th scope="col">Interval</th>
+            <th scope="col">Revenue</th>
+            <th scope="col">Previous period</th>
+          </tr>
+        </thead>
+        <tbody>
+          {data.map((d) => (
+            <tr key={d.long}>
+              <th scope="row">{d.long}</th>
+              <td>{fullCedi(d.value)}</td>
+              <td>{fullCedi(d.prev)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/*  Weekday bar chart                                                  */
+/* ------------------------------------------------------------------ */
+
+function WeekdayBars({ bookings }: { bookings: number }) {
+  const mounted = useMounted();
+  // Monday-first order reads more naturally for operators.
+  const order = [1, 2, 3, 4, 5, 6, 0];
+  const total = WEEKDAY_WEIGHT.reduce((t, w) => t + w, 0);
+  const values = order.map((d) => ({ label: WEEKDAY_LABELS[d], value: Math.round((WEEKDAY_WEIGHT[d] / total) * bookings) }));
+  const max = Math.max(...values.map((v) => v.value));
+  const peak = values.find((v) => v.value === max)!;
+  const peakShare = Math.round((peak.value / bookings) * 100);
+
+  return (
+    <div>
+      <div className="relative flex h-[188px] items-end gap-2 border-b border-outline-variant sm:gap-3" role="img" aria-label={`Bookings by weekday. Busiest day ${peak.label} with ${peak.value} bookings.`}>
+        <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-1/2 border-t border-dashed border-outline-variant/55" />
+        {values.map((item, index) => {
+          const isPeak = item.value === max;
+          const pct = (item.value / (max * 1.12)) * 100;
+          return (
+            <div key={item.label} className="group relative flex h-full flex-1 flex-col items-center justify-end">
+              <span
+                className={`tabular mb-1.5 text-[11px] font-medium transition-opacity duration-300 ${
+                  isPeak ? 'text-on-surface' : 'text-on-surface-variant opacity-0 group-hover:opacity-100'
+                } ${mounted ? '' : 'opacity-0'}`}
+                style={{ transitionDelay: mounted && isPeak ? '700ms' : '0ms' }}
+              >
+                {item.value.toLocaleString('en-GH')}
+              </span>
+              <div
+                className={`w-full max-w-[40px] rounded-t-[4px] transition-[height,background-color] duration-700 ease-out-expo ${
+                  isPeak ? 'bg-secondary-container' : 'bg-primary/25 group-hover:bg-primary/50'
+                }`}
+                style={{ height: mounted ? `${pct}%` : '0%', transitionDelay: mounted ? `${index * 60}ms, 0ms` : '0ms' }}
+              />
             </div>
-            <div className="hidden font-headline-md text-headline-md md:block">Analytics</div>
-            <div className="ml-auto flex items-center gap-2">
-              <button type="button" aria-label="Notifications" onClick={() => setNotice('You are all caught up on notifications.')} className="relative flex h-11 w-11 items-center justify-center rounded-full text-on-surface-variant hover:bg-surface-container-high">
-                <Icon name="notifications" />
-                <span className="absolute right-3 top-3 h-2 w-2 rounded-full bg-error" />
-              </button>
-              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-primary text-on-primary">
-                <Icon name="person" className="text-lg" />
+          );
+        })}
+      </div>
+      <div className="mt-2 flex gap-2 sm:gap-3" aria-hidden="true">
+        {values.map((item) => (
+          <span key={item.label} className={`flex-1 text-center text-[11px] ${item.value === max ? 'font-semibold text-on-surface' : 'text-outline'}`}>
+            {item.label}
+          </span>
+        ))}
+      </div>
+      <p className="mt-4 text-[13px] leading-relaxed text-on-surface-variant">
+        <span className="font-medium text-on-surface">{peak.label === 'Sat' ? 'Saturdays' : peak.label}</span> carry {peakShare}% of bookings.
+        An extra 7:00 AM canopy slot would absorb the overflow.
+      </p>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/*  Page                                                               */
+/* ------------------------------------------------------------------ */
+
+export function OperatorAnalytics() {
+  const [period, setPeriod] = useState<Period>('30D');
+  const [origin, setOrigin] = useState<Origin>('Domestic');
+  const { toast, show, dismiss } = useToast();
+  const mounted = useMounted();
+
+  const stats = KPIS[period];
+  const periodMeta = PERIODS.find((p) => p.value === period)!;
+  const series = SERIES[period];
+  const scale = stats.revenue / KPIS['1Y'].revenue;
+  const attractionRows = ATTRACTIONS.map((a) => ({
+    ...a,
+    bookings: Math.max(1, Math.round(a.bookings * scale)),
+    revenue: a.revenue * scale,
+  }));
+  const topRevenue = Math.max(...attractionRows.map((a) => a.revenue));
+  const totalAttractionRevenue = attractionRows.reduce((t, a) => t + a.revenue, 0);
+
+  const revenueDisplay =
+    stats.revenue >= 1_000_000
+      ? { value: stats.revenue / 1_000_000, decimals: 2, suffix: 'M' }
+      : { value: stats.revenue / 1000, decimals: 1, suffix: 'k' };
+
+  const kpiCards = [
+    {
+      label: 'Revenue',
+      value: <CountUp key={`rev-${period}`} value={revenueDisplay.value} decimals={revenueDisplay.decimals} prefix="₵" suffix={revenueDisplay.suffix} />,
+      delta: <Delta value={stats.deltas.revenue} />,
+      spark: series.map((p) => p.value),
+    },
+    {
+      label: 'Bookings',
+      value: <CountUp key={`bk-${period}`} value={stats.bookings} />,
+      delta: <Delta value={stats.deltas.bookings} />,
+      spark: series.map((p, i) => p.value * (0.9 + 0.2 * Math.sin(i * 1.3))),
+    },
+    {
+      label: 'Visitors',
+      value: <CountUp key={`vs-${period}`} value={stats.visitors} />,
+      delta: <Delta value={stats.deltas.visitors} />,
+      spark: series.map((p, i) => p.value * (0.95 + 0.15 * Math.cos(i * 0.8))),
+    },
+    {
+      label: 'Conversion',
+      value: <CountUp key={`cv-${period}`} value={stats.conversion} decimals={1} suffix="%" />,
+      delta: <Delta value={stats.deltas.conversion} unit=" pts" />,
+      spark: series.map((_, i) => 18 + Math.sin(i * 0.7) * 0.6 + i * 0.01),
+    },
+  ];
+
+  function exportReport() {
+    downloadCsv(period);
+    show(`${periodMeta.long} exported to CSV.`);
+  }
+
+  return (
+    <PortalShell portal="operator" breadcrumbs={[{ label: 'Analytics' }]}>
+      <PageHeading
+        eyebrow="Performance"
+        title="Analytics"
+        description="Revenue, demand and where your visitors come from — across Kakum, the castles and your Volta sites."
+        actions={
+          <div className="flex w-full flex-wrap items-center gap-2 md:w-auto print:hidden">
+            <Segmented
+              label="Analytics time range"
+              options={PERIODS.map((p) => ({ value: p.value, label: p.label }))}
+              value={period}
+              onChange={setPeriod}
+            />
+            <button
+              type="button"
+              onClick={exportReport}
+              aria-label="Export analytics as CSV"
+              className="press flex items-center gap-2 rounded-xl border border-outline-variant bg-surface-container-lowest px-3.5 py-2 text-[14px] font-medium text-on-surface transition-colors hover:border-on-surface/30"
+            >
+              <Icon name="download" className="text-[18px]" />
+              <span className="hidden sm:inline">Export</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="press hidden items-center gap-2 rounded-xl bg-ink px-4 py-2 text-[14px] font-medium text-white transition-colors hover:bg-primary sm:flex"
+            >
+              <Icon name="print" className="text-[18px]" />
+              Report
+            </button>
+          </div>
+        }
+      />
+
+      {/* KPI strip */}
+      <section
+        aria-label={`Key metrics, ${periodMeta.long.toLowerCase()}`}
+        className="stagger mb-6 grid grid-cols-2 overflow-hidden rounded-2xl border border-outline-variant/70 bg-surface-container-lowest lg:grid-cols-4"
+      >
+        {kpiCards.map((card, index) => (
+          <div
+            key={card.label}
+            style={{ ['--i' as string]: index }}
+            className={`flex flex-col justify-between gap-3 p-4 sm:p-5 ${index % 2 === 1 ? 'border-l border-outline-variant/60' : ''} ${
+              index >= 2 ? 'border-t border-outline-variant/60 lg:border-t-0' : ''
+            } ${index === 2 ? 'lg:border-l' : ''}`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[13px] font-medium text-on-surface-variant">{card.label}</p>
+              {card.delta}
+            </div>
+            <div className="flex items-end justify-between gap-3">
+              <p className="font-display text-[26px] font-medium leading-none tracking-tight text-on-surface sm:text-[32px]">{card.value}</p>
+              <span className="hidden sm:block" key={period}>
+                <Sparkline values={card.spark} />
+              </span>
+            </div>
+            <p className="text-[12px] text-outline">{periodMeta.compare}</p>
+          </div>
+        ))}
+      </section>
+
+      {/* Revenue + weekday */}
+      <div className="mb-6 grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <section
+          aria-labelledby="revenue-title"
+          className="animate-fade-up rounded-2xl border border-outline-variant/70 bg-surface-container-lowest p-5 sm:p-6 lg:col-span-8"
+          style={{ animationDelay: '120ms' }}
+        >
+          <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div>
+              <h2 id="revenue-title" className="text-[15px] font-semibold text-on-surface">
+                Revenue
+              </h2>
+              <p className="text-[13px] text-on-surface-variant">
+                {periodMeta.long} · {period === '1Y' ? 'monthly' : period === '90D' ? 'weekly' : 'daily'}
+              </p>
+            </div>
+            <div className="flex items-center gap-4 text-[12px] text-on-surface-variant" aria-label="Legend">
+              <span className="flex items-center gap-1.5">
+                <span className="h-[2px] w-4 rounded-full bg-primary" />
+                This period
+              </span>
+              <span className="flex items-center gap-1.5">
+                <svg width="16" height="2" aria-hidden="true" className="text-outline">
+                  <line x1="0" x2="16" y1="1" y2="1" stroke="currentColor" strokeWidth="1.5" strokeDasharray="3 3" />
+                </svg>
+                Previous
               </span>
             </div>
           </div>
-        </header>
+          <RevenueChart key={period} data={series} compareLabel="Prev." />
+        </section>
 
-        <main className="min-h-screen bg-surface pb-28 pt-16 md:pb-10">
-          {notice && (
-            <div role="status" aria-live="polite" className="mx-4 mt-4 flex items-center justify-between gap-3 rounded-xl border border-primary/20 bg-primary/5 px-4 py-3 text-sm text-primary sm:mx-8">
-              <span>{notice}</span>
-              <button type="button" aria-label="Dismiss notification" onClick={() => setNotice('')}><Icon name="close" /></button>
-            </div>
-          )}
-
-          <section className="flex flex-col justify-between gap-5 px-4 py-7 sm:px-8 md:flex-row md:items-end lg:px-12 xl:px-16">
-            <div className="space-y-1">
-              <span className="text-label-sm font-bold uppercase tracking-[0.2em] text-secondary">Operator Intelligence</span>
-              <h1 className="font-display-lg-mobile text-display-lg-mobile text-on-surface md:text-display-lg">Performance Analytics</h1>
-              <p className="max-w-2xl text-body-md text-on-surface-variant">
-                Real-time oversight of revenue, visitor flow, and booking channels across your attractions.
-              </p>
-            </div>
-            <div className="hidden gap-3 md:flex">
-              <button type="button" onClick={() => downloadCsv(period)} className="group flex items-center gap-2 rounded-xl bg-surface-container-high px-5 py-3 font-label-lg transition-colors hover:bg-surface-variant">
-                <Icon name="download" className="text-xl transition-transform group-hover:rotate-12" />
-                Export CSV
-              </button>
-              <button type="button" onClick={() => window.print()} className="flex items-center gap-2 rounded-xl bg-primary px-5 py-3 font-label-lg text-on-primary shadow-lg shadow-primary/20 transition-all hover:scale-[1.02] active:scale-95">
-                <Icon name="picture_as_pdf" className="text-xl" />
-                Monthly Report
-              </button>
-            </div>
-          </section>
-
-          <div className="sticky top-16 z-30 flex items-center justify-between bg-surface/95 px-4 py-3 shadow-sm backdrop-blur-md md:hidden">
-            <div role="group" aria-label="Analytics time range" className="flex w-full max-w-sm rounded-full bg-surface-container p-1">
-              {(['7D', '30D', '90D', '1Y'] as Period[]).map((option) => (
-                <button
-                  key={option}
-                  type="button"
-                  aria-pressed={period === option}
-                  onClick={() => setPeriod(option)}
-                  className={`flex-1 rounded-full py-2 text-sm font-semibold transition-colors ${
-                    period === option ? 'bg-primary-container text-on-primary-container shadow-sm' : 'text-on-surface-variant hover:bg-surface-container-high'
-                  }`}
-                >
-                  {option}
-                </button>
-              ))}
-            </div>
-            <button type="button" aria-label="Export analytics CSV" onClick={() => downloadCsv(period)} className="ml-3 flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
-              <Icon name="download" />
-            </button>
-          </div>
-
-          <section aria-label="Performance metrics" className="grid grid-cols-1 gap-4 px-4 py-6 md:grid-cols-2 md:gap-6 md:px-8 lg:grid-cols-4 lg:px-12 xl:px-16">
-            <article className="relative flex flex-col justify-between overflow-hidden rounded-2xl border border-outline-variant/20 bg-surface-container-lowest p-5 shadow-sm md:p-6">
-              <div className="absolute -right-4 -top-4 h-24 w-24 rounded-full bg-primary/5 transition-transform duration-700 group-hover:scale-150" />
-              <div className="flex items-center gap-3 md:items-start md:justify-between">
-                <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary-container text-primary md:rounded-full md:bg-primary/10"><Icon name="payments" /></span>
-                <span className="hidden rounded bg-primary-fixed px-2 py-1 text-label-sm text-primary md:inline">+12.4%</span>
-                <span className="text-label-lg text-on-surface-variant md:hidden">Total Revenue</span>
-                <span className="hidden text-label-lg text-on-surface-variant md:block">Total Revenue</span>
-              </div>
-              <div className="mt-3 flex items-baseline gap-2 md:mt-4">
-                <span className="font-display-lg-mobile text-on-surface md:font-headline-lg md:text-headline-lg">{stats.revenue}</span>
-                <span className="flex items-center text-label-sm text-primary md:hidden"><Icon name="trending_up" className="text-sm" />+12%</span>
-              </div>
-              <div className="mt-4 hidden h-12 w-full items-end gap-1 md:flex" aria-hidden="true">
-                {[40, 60, 45, 80, 100].map((height, index) => <span key={index} className={`w-full rounded-t-sm ${index === 4 ? 'bg-primary' : 'bg-primary/20'}`} style={{ height: `${height}%` }} />)}
-              </div>
-            </article>
-
-            <article className="relative flex flex-col justify-between overflow-hidden rounded-2xl border border-outline-variant/20 bg-surface-container-lowest p-5 shadow-sm md:p-6">
-              <div className="absolute -right-4 -top-4 h-24 w-24 rounded-full bg-secondary-container/10" />
-              <div className="flex items-center gap-3 md:items-start md:justify-between">
-                <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-secondary-container text-on-secondary-container md:rounded-full md:bg-secondary/10"><Icon name="confirmation_number" /></span>
-                <span className="hidden rounded bg-secondary-fixed px-2 py-1 text-label-sm text-secondary md:inline">+3.1%</span>
-                <span className="text-label-lg text-on-surface-variant md:hidden">Total Bookings</span>
-                <span className="hidden text-label-lg text-on-surface-variant md:block">Avg. Booking Value</span>
-              </div>
-              <div className="mt-3 flex items-baseline gap-2 md:mt-4">
-                <span className="font-display-lg-mobile text-on-surface md:hidden">{stats.bookings}</span>
-                <span className="text-label-sm text-primary md:hidden"><Icon name="trending_up" className="inline text-sm" /> +8%</span>
-                <span className="hidden font-headline-lg text-on-surface md:block">GH₵ 412.50</span>
-              </div>
-              <div className="mt-4 hidden h-12 w-full items-end gap-1 opacity-50 md:flex" aria-hidden="true">
-                {[67, 83, 58, 75, 67].map((height, index) => <span key={index} className={`w-full rounded-t-sm ${index === 4 ? 'bg-secondary' : 'bg-secondary/40'}`} style={{ height: `${height}%` }} />)}
-              </div>
-            </article>
-
-            <article className="relative flex flex-col justify-between overflow-hidden rounded-2xl border border-outline-variant/20 bg-surface-container-lowest p-5 shadow-sm md:p-6">
-              <div className="flex items-center gap-3 md:items-start md:justify-between">
-                <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-tertiary-container text-on-tertiary-container md:rounded-full md:bg-tertiary/10 md:text-tertiary"><Icon name="group" /></span>
-                <span className="hidden rounded bg-error-container px-2 py-1 text-label-sm text-error md:inline">-0.4%</span>
-                <span className="text-label-lg text-on-surface-variant md:hidden">Avg. Party Size</span>
-                <span className="hidden text-label-lg text-on-surface-variant md:block">Conversion Rate</span>
-              </div>
-              <div className="mt-3 flex items-baseline gap-2 md:mt-4">
-                <span className="font-display-lg-mobile text-on-surface md:hidden">{stats.partySize}</span>
-                <span className="text-label-sm text-on-surface-variant md:hidden">Visitors</span>
-                <span className="hidden font-headline-lg text-on-surface md:block">{stats.conversion}</span>
-              </div>
-              <div className="mt-4 hidden h-2 w-full overflow-hidden rounded-full bg-surface-container md:block">
-                <div className="h-full rounded-full bg-tertiary" style={{ width: stats.conversion }} />
-              </div>
-            </article>
-
-            <article className="hidden rounded-2xl border border-outline-variant/20 bg-surface-container-lowest p-6 shadow-sm md:block">
-              <div className="flex items-start justify-between">
-                <span className="flex h-10 w-10 items-center justify-center rounded-full bg-primary/10 text-primary"><Icon name="groups" /></span>
-                <span className="rounded bg-primary-fixed px-2 py-1 text-label-sm text-primary">+22%</span>
-              </div>
-              <p className="mt-4 text-label-lg text-on-surface-variant">Total Visitors</p>
-              <p className="font-headline-lg text-headline-lg">{stats.visitors}</p>
-              <p className="mt-2 text-label-sm text-outline">Active now: 152</p>
-            </article>
-          </section>
-
-          <section aria-label="Revenue trends and booking channels" className="grid grid-cols-1 gap-6 px-4 pb-8 md:px-8 lg:grid-cols-3 lg:px-12 xl:px-16">
-            <article className="rounded-2xl bg-surface-container-lowest p-5 shadow-sm sm:rounded-3xl sm:p-8 lg:col-span-2">
-              <div className="mb-6 flex items-center justify-between">
-                <div>
-                  <h2 className="font-headline-md text-headline-md">Revenue Trends</h2>
-                  <p className="text-sm text-on-surface-variant">Year over year performance</p>
-                </div>
-                <div className="hidden rounded-lg bg-surface-container p-1 md:flex" role="group" aria-label="Revenue chart interval">
-                  {(['Monthly', 'Weekly'] as ChartMode[]).map((mode) => (
-                    <button key={mode} type="button" aria-pressed={chartMode === mode} onClick={() => setChartMode(mode)} className={`rounded-md px-4 py-1.5 text-xs font-semibold ${chartMode === mode ? 'bg-white text-on-surface shadow-sm' : 'text-on-surface-variant'}`}>
-                      {mode}
-                    </button>
-                  ))}
-                </div>
-                <span className="md:hidden text-label-sm font-semibold text-on-surface-variant">{period}</span>
-              </div>
-              <div className="hidden md:block">
-                <RevenueChart labels={chartData.labels} values={chartData.values} />
-              </div>
-              <div className="md:hidden">
-                <RevenueChart labels={weeklyTrend.labels} values={weeklyTrend.values.map((value, index) => Math.min(100, value + (period === '7D' ? 0 : period === '30D' ? index * 2 : period === '90D' ? index * 3 : index * 4)))} mobile />
-                <p className="mt-4 text-center text-xs text-on-surface-variant">Swipe to see full weekly breakdown</p>
-              </div>
-            </article>
-
-            <article className="hidden rounded-3xl border border-outline-variant/10 bg-surface-container-lowest p-8 shadow-sm lg:block">
-              <h2 className="mb-2 font-headline-md text-headline-md">Booking Channels</h2>
-              <p className="mb-10 text-label-lg text-on-surface-variant">Preferred payment methods</p>
-              <div className="relative mx-auto mb-10 h-48 w-48 rounded-full" role="img" aria-label="Booking channels: Mobile Money 65%, Card or Online 25%, Cash at Attraction 10%" style={{ background: 'conic-gradient(#0d631b 0% 65%, #00598f 65% 90%, #fabd00 90% 100%)' }}>
-                <div className="absolute inset-7 flex flex-col items-center justify-center rounded-full bg-surface-container-lowest">
-                  <span className="text-label-sm text-outline">Total</span>
-                  <span className="font-headline-md text-headline-md">100%</span>
-                </div>
-              </div>
-              <div className="space-y-4">
-                {[
-                  { label: 'Mobile Money (MoMo)', value: '65%', color: 'bg-primary' },
-                  { label: 'Card / Online', value: '25%', color: 'bg-tertiary' },
-                  { label: 'Cash at Attraction', value: '10%', color: 'bg-secondary-fixed' },
-                ].map((channel) => (
-                  <div key={channel.label} className="flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-2">
-                      <span className={`h-3 w-3 rounded-full ${channel.color}`} />
-                      <span className="text-sm">{channel.label}</span>
-                    </div>
-                    <span className="text-sm text-on-surface-variant">{channel.value}</span>
-                  </div>
-                ))}
-              </div>
-            </article>
-          </section>
-
-          <section aria-labelledby="channels-title" className="px-4 pb-8 md:hidden">
-            <article className="rounded-2xl bg-surface-container-lowest p-5 shadow-sm">
-              <h2 id="channels-title" className="mb-6 font-headline-md text-headline-md">Booking Channels</h2>
-              <div className="space-y-5">
-                {[
-                  { label: 'GhanaXplore App', value: 65, color: 'bg-primary' },
-                  { label: 'Direct Website', value: 20, color: 'bg-secondary-container' },
-                  { label: 'Third Party OTA', value: 15, color: 'bg-outline-variant' },
-                ].map((channel) => (
-                  <div key={channel.label} className="flex flex-col gap-2">
-                    <div className="flex items-center justify-between font-label-lg">
-                      <span>{channel.label}</span>
-                      <span className="font-bold">{channel.value}%</span>
-                    </div>
-                    <div className="h-3 w-full overflow-hidden rounded-full bg-surface-container">
-                      <div className={`h-full rounded-full transition-all duration-700 ${channel.color}`} style={{ width: `${channel.value}%` }} />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </article>
-          </section>
-
-          <section aria-labelledby="attractions-title" className="px-4 pb-8 md:px-8 lg:px-12 xl:px-16">
-            <article className="overflow-hidden rounded-2xl bg-surface-container-lowest shadow-sm sm:rounded-3xl">
-              <div className="flex items-center justify-between gap-4 border-b border-outline-variant/10 p-5 sm:p-8">
-                <div>
-                  <h2 id="attractions-title" className="font-headline-md text-headline-md">Attraction Performance</h2>
-                  <p className="text-sm text-on-surface-variant">Breakdown by site</p>
-                </div>
-                <Link href="/operator/attractions" className="shrink-0 text-sm font-semibold text-primary underline-offset-4 hover:underline">View All Sites</Link>
-              </div>
-              <div className="hidden overflow-x-auto md:block">
-                <table className="w-full min-w-[700px] text-left">
-                  <thead>
-                    <tr className="bg-surface-container-low text-xs font-bold uppercase tracking-wider text-on-surface-variant">
-                      <th scope="col" className="px-6 py-4">Attraction Name</th>
-                      <th scope="col" className="px-6 py-4">Total Bookings</th>
-                      <th scope="col" className="px-6 py-4">Revenue (GHS)</th>
-                      <th scope="col" className="px-6 py-4">Avg. Rating</th>
-                      <th scope="col" className="px-6 py-4 text-right">Trend</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-outline-variant/10">
-                    {attractions.map((item) => (
-                      <tr key={item.name} className="transition-colors hover:bg-surface-container">
-                        <th scope="row" className="px-6 py-5 font-label-lg font-medium">{item.name}</th>
-                        <td className="px-6 py-5">{item.bookings}</td>
-                        <td className="px-6 py-5 font-medium">{item.revenue}</td>
-                        <td className="px-6 py-5"><span className="flex items-center gap-1 text-secondary"><Icon name="star" className="text-lg" /> <span className="text-on-surface">{item.rating}</span></span></td>
-                        <td className="px-6 py-5 text-right"><Icon name={item.trend === 'up' ? 'trending_up' : 'trending_flat'} className={item.trend === 'up' ? 'text-primary' : 'text-error'} /></td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              <div className="space-y-3 p-4 md:hidden">
-                {attractions.map((item, index) => (
-                  <article key={item.name} className="flex items-center gap-4 rounded-2xl bg-surface-container-low p-3">
-                    <div className={`flex h-16 w-16 shrink-0 items-center justify-center rounded-xl ${index === 0 ? 'bg-primary/10 text-primary' : index === 1 ? 'bg-secondary-container/30 text-secondary' : 'bg-tertiary/10 text-tertiary'}`}>
-                      <Icon name={index === 0 ? 'forest' : index === 1 ? 'account_balance' : 'waterfall_chart'} className="text-3xl" />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <h3 className="truncate font-label-lg font-semibold">{item.name}</h3>
-                      <p className="truncate text-xs text-on-surface-variant">{item.revenue} revenue · {item.bookings} bookings</p>
-                    </div>
-                    <Icon name="arrow_forward_ios" className="text-lg text-primary" />
-                  </article>
-                ))}
-              </div>
-            </article>
-          </section>
-
-          <section aria-label="Visitor demographics" className="hidden grid-cols-1 gap-6 px-4 pb-12 md:grid md:px-8 lg:grid-cols-2 lg:px-12 xl:px-16">
-            <article className="rounded-3xl border border-outline-variant/10 bg-surface-container-lowest p-6 shadow-sm sm:p-8">
-              <div className="mb-6 flex items-center justify-between">
-                <h2 className="font-headline-md text-headline-md">Global Origin</h2>
-                <span className="rounded-full bg-primary/10 px-3 py-1 text-xs font-semibold text-primary">Top 5 Markets</span>
-              </div>
-              <div className="relative flex h-64 items-center justify-center overflow-hidden rounded-2xl bg-gradient-to-br from-tertiary-fixed to-surface-container">
-                <div aria-hidden="true" className="absolute inset-0 opacity-30" style={{ backgroundImage: 'radial-gradient(#00598f 1px, transparent 1px)', backgroundSize: '14px 14px' }} />
-                <div className="relative flex h-32 w-32 items-center justify-center rounded-full border border-tertiary/20 bg-white/70 text-tertiary shadow-sm">
-                  <Icon name="public" className="text-7xl" />
-                </div>
-                <span className="absolute left-[22%] top-[35%] h-3 w-3 rounded-full border-2 border-white bg-primary shadow" />
-                <span className="absolute right-[25%] top-[25%] h-4 w-4 rounded-full border-2 border-white bg-primary shadow" />
-                <span className="absolute bottom-[24%] right-[37%] h-2.5 w-2.5 rounded-full border-2 border-white bg-primary shadow" />
-              </div>
-              <div className="mt-6 grid grid-cols-2 gap-3">
-                {markets.map((market) => (
-                  <div key={market.name} className="flex items-center justify-between rounded-xl bg-surface-container-low p-3">
-                    <span className="font-label-lg">{market.name}</span>
-                    <span className="font-bold text-primary">{market.share}%</span>
-                  </div>
-                ))}
-              </div>
-            </article>
-
-            <article className="rounded-3xl border border-outline-variant/10 bg-surface-container-lowest p-6 shadow-sm sm:p-8">
-              <h2 className="mb-8 font-headline-md text-headline-md">Regional Traffic</h2>
-              <div className="space-y-7">
-                {regions.map((region) => (
-                  <div key={region.name}>
-                    <div className="mb-2 flex justify-between gap-3">
-                      <span className="font-label-lg">{region.name}</span>
-                      <span className="shrink-0 text-xs text-outline">{region.visits} visits</span>
-                    </div>
-                    <div className="h-3 w-full overflow-hidden rounded-full bg-surface-container">
-                      <div className="h-full rounded-full bg-primary" style={{ width: `${region.value}%` }} />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </article>
-          </section>
-
-          <section className="flex flex-col items-center px-8 py-10 text-center md:hidden">
-            <div className="mb-4 flex h-28 w-28 items-center justify-center rounded-full bg-primary/10 text-primary/40">
-              <Icon name="explore" className="text-6xl" />
-            </div>
-            <h2 className="font-headline-md text-headline-md text-on-surface-variant">Keep Exploring!</h2>
-            <p className="mt-2 max-w-sm text-sm text-on-surface-variant">
-              Your bookings are up by 12% this week compared to last month.
-            </p>
-          </section>
-        </main>
-
-        <footer className="hidden items-center justify-between gap-4 border-t border-outline-variant/10 bg-surface-container-lowest px-8 py-6 md:flex lg:px-12 xl:px-16">
-          <p className="text-xs text-on-surface-variant">© 2024 GhanaXplore. All rights reserved.</p>
-          <div className="flex gap-6 text-xs text-on-surface-variant">
-            <button type="button" onClick={() => setNotice('Support Center is not connected in this demo.')} className="hover:text-primary">Support Center</button>
-            <button type="button" onClick={() => setNotice('Privacy Policy is not connected in this demo.')} className="hover:text-primary">Privacy Policy</button>
-            <button type="button" onClick={() => setNotice('Terms of Service is not connected in this demo.')} className="hover:text-primary">Terms of Service</button>
-          </div>
-        </footer>
+        <section
+          aria-labelledby="weekday-title"
+          className="animate-fade-up rounded-2xl border border-outline-variant/70 bg-surface-container-lowest p-5 sm:p-6 lg:col-span-4"
+          style={{ animationDelay: '180ms' }}
+        >
+          <h2 id="weekday-title" className="text-[15px] font-semibold text-on-surface">
+            Bookings by weekday
+          </h2>
+          <p className="mb-6 text-[13px] text-on-surface-variant">When guests choose to visit</p>
+          <WeekdayBars key={period} bookings={stats.bookings} />
+        </section>
       </div>
 
-      <nav aria-label="Mobile operator navigation" className="fixed inset-x-0 bottom-0 z-50 flex h-20 items-center justify-around border-t border-outline-variant/20 bg-surface-container px-2 shadow-[0_-1px_8px_rgba(0,0,0,0.05)] md:hidden">
-        {mobileNavigation.map((item) => {
-          const active = item.label === 'Analytics';
-          return (
-            <Link key={item.label} href={item.href} aria-current={active ? 'page' : undefined} className={`flex min-w-[56px] flex-col items-center gap-1 ${active ? 'font-bold text-on-surface' : 'text-on-surface-variant'}`}>
-              <span className={`flex h-8 w-16 items-center justify-center rounded-full ${active ? 'bg-primary-container text-on-primary-container' : ''}`}><Icon name={item.icon} /></span>
-              <span className="text-[11px]">{item.label}</span>
+      {/* Attractions + origin */}
+      <div className="mb-6 grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <section
+          aria-labelledby="attractions-title"
+          className="animate-fade-up overflow-hidden rounded-2xl border border-outline-variant/70 bg-surface-container-lowest lg:col-span-7"
+          style={{ animationDelay: '120ms' }}
+        >
+          <div className="flex items-center justify-between gap-4 p-5 sm:px-6">
+            <div>
+              <h2 id="attractions-title" className="text-[15px] font-semibold text-on-surface">
+                Top attractions
+              </h2>
+              <p className="text-[13px] text-on-surface-variant">Ranked by revenue, {periodMeta.long.toLowerCase()}</p>
+            </div>
+            <Link
+              href="/operator/attractions"
+              className="group flex shrink-0 items-center gap-1 text-[13px] font-medium text-primary"
+            >
+              All sites
+              <Icon name="arrow_forward" className="text-[16px] transition-transform group-hover:translate-x-0.5" />
             </Link>
-          );
-        })}
-      </nav>
-    </div>
+          </div>
+
+          {/* Desktop table */}
+          <div className="hidden overflow-x-auto sm:block">
+            <table className="w-full min-w-[560px] text-left">
+              <thead>
+                <tr className="border-y border-outline-variant/60">
+                  <th scope="col" className="w-10 py-2.5 pl-6 text-[11px] font-semibold uppercase tracking-[0.08em] text-outline">
+                    #
+                  </th>
+                  <th scope="col" className="px-3 py-2.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-outline">
+                    Attraction
+                  </th>
+                  <th scope="col" className="px-3 py-2.5 text-right text-[11px] font-semibold uppercase tracking-[0.08em] text-outline">
+                    Bookings
+                  </th>
+                  <th scope="col" className="px-3 py-2.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-outline">
+                    Revenue
+                  </th>
+                  <th scope="col" className="py-2.5 pl-3 pr-6 text-right text-[11px] font-semibold uppercase tracking-[0.08em] text-outline">
+                    Change
+                  </th>
+                </tr>
+              </thead>
+              <tbody key={period} className="stagger">
+                {attractionRows.map((row, index) => (
+                  <tr
+                    key={row.name}
+                    style={{ ['--i' as string]: index }}
+                    className="border-b border-outline-variant/40 transition-colors last:border-b-0 hover:bg-surface-container-low"
+                  >
+                    <td className="tabular py-3.5 pl-6 font-display text-[15px] text-outline">{index + 1}</td>
+                    <th scope="row" className="px-3 py-3.5 font-normal">
+                      <p className="text-[14px] font-medium text-on-surface">{row.name}</p>
+                      <p className="flex items-center gap-1 text-[12px] text-on-surface-variant">
+                        {row.region}
+                        <span className="text-outline-variant">·</span>
+                        <Icon name="star" filled className="text-[13px] text-secondary-container" />
+                        <span className="tabular">{row.rating.toFixed(1)}</span>
+                      </p>
+                    </th>
+                    <td className="tabular px-3 py-3.5 text-right text-[14px] text-on-surface">{row.bookings.toLocaleString('en-GH')}</td>
+                    <td className="px-3 py-3.5">
+                      <div className="flex items-center gap-3">
+                        <span className="tabular w-16 shrink-0 text-[14px] text-on-surface">{compactCedi(row.revenue)}</span>
+                        <span className="h-1.5 w-full min-w-[60px] overflow-hidden rounded-full bg-surface-container">
+                          <span
+                            className={`block h-full rounded-full transition-[width] duration-1000 ease-out-expo ${index === 0 ? 'bg-primary' : 'bg-primary/55'}`}
+                            style={{ width: mounted ? `${(row.revenue / topRevenue) * 100}%` : '0%', transitionDelay: `${200 + index * 70}ms` }}
+                          />
+                        </span>
+                      </div>
+                    </td>
+                    <td className="py-3.5 pl-3 pr-6 text-right">
+                      <Delta value={row.delta} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Mobile list */}
+          <ol key={`m-${period}`} className="stagger divide-y divide-outline-variant/50 border-t border-outline-variant/60 sm:hidden">
+            {attractionRows.map((row, index) => (
+              <li key={row.name} style={{ ['--i' as string]: index }} className="flex items-center gap-3 px-5 py-3.5">
+                <span className="tabular w-4 font-display text-[15px] text-outline">{index + 1}</span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-[14px] font-medium text-on-surface">{row.name}</p>
+                  <p className="tabular text-[12px] text-on-surface-variant">
+                    {row.bookings.toLocaleString('en-GH')} bookings · {Math.round((row.revenue / totalAttractionRevenue) * 100)}% of revenue
+                  </p>
+                </div>
+                <div className="text-right">
+                  <p className="tabular text-[14px] font-medium text-on-surface">{compactCedi(row.revenue)}</p>
+                  <Delta value={row.delta} />
+                </div>
+              </li>
+            ))}
+          </ol>
+        </section>
+
+        <section
+          aria-labelledby="origin-title"
+          className="animate-fade-up rounded-2xl border border-outline-variant/70 bg-surface-container-lowest p-5 sm:p-6 lg:col-span-5"
+          style={{ animationDelay: '180ms' }}
+        >
+          <div className="mb-5 flex items-start justify-between gap-3">
+            <div>
+              <h2 id="origin-title" className="text-[15px] font-semibold text-on-surface">
+                Visitor origin
+              </h2>
+              <p className="text-[13px] text-on-surface-variant">Where your guests travel from</p>
+            </div>
+            <Segmented
+              size="sm"
+              label="Visitor origin"
+              options={[
+                { value: 'Domestic' as Origin, label: 'Ghana' },
+                { value: 'International' as Origin, label: 'Abroad' },
+              ]}
+              value={origin}
+              onChange={setOrigin}
+            />
+          </div>
+
+          {/* Domestic vs international split */}
+          <div className="mb-6">
+            <div className="flex h-2 gap-[2px] overflow-hidden rounded-full" role="img" aria-label={`${DOMESTIC_SHARE}% domestic, ${100 - DOMESTIC_SHARE}% international visitors`}>
+              <span
+                className="h-full rounded-l-full bg-primary transition-[width] duration-1000 ease-out-expo"
+                style={{ width: mounted ? `${DOMESTIC_SHARE}%` : '0%' }}
+              />
+              <span className="h-full flex-1 rounded-r-full bg-sand" />
+            </div>
+            <div className="mt-2 flex justify-between text-[12px]">
+              <span className="text-on-surface">
+                <span className="tabular font-medium">{DOMESTIC_SHARE}%</span> <span className="text-on-surface-variant">domestic</span>
+              </span>
+              <span className="text-on-surface">
+                <span className="tabular font-medium">{100 - DOMESTIC_SHARE}%</span> <span className="text-on-surface-variant">international</span>
+              </span>
+            </div>
+          </div>
+
+          <ShareBars key={origin} items={ORIGINS[origin]} accentFirst />
+        </section>
+      </div>
+
+      {/* Acquisition */}
+      <section
+        aria-labelledby="acquisition-title"
+        className="animate-fade-up rounded-2xl border border-outline-variant/70 bg-surface-container-lowest"
+        style={{ animationDelay: '120ms' }}
+      >
+        <div className="p-5 pb-0 sm:px-6">
+          <h2 id="acquisition-title" className="text-[15px] font-semibold text-on-surface">
+            Acquisition
+          </h2>
+          <p className="text-[13px] text-on-surface-variant">How guests find you, and how they pay</p>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2">
+          <div className="p-5 sm:p-6">
+            <h3 className="mb-4 text-[11px] font-semibold uppercase tracking-[0.1em] text-outline">Traffic sources</h3>
+            <ShareBars items={TRAFFIC} accentFirst />
+          </div>
+          <div className="border-t border-outline-variant/60 p-5 sm:p-6 md:border-l md:border-t-0">
+            <h3 className="mb-4 text-[11px] font-semibold uppercase tracking-[0.1em] text-outline">Payment methods</h3>
+            <ShareBars items={PAYMENTS} accentFirst />
+            <p className="mt-6 border-t border-outline-variant/50 pt-4 text-[13px] leading-relaxed text-on-surface-variant">
+              Two in three guests pay with MoMo. Instant MoMo refunds kept chargebacks at{' '}
+              <span className="tabular font-medium text-on-surface">0.2%</span> this season.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <p className="mt-4 text-[12px] text-outline">Demo data · figures in Ghana cedis (GHS) · updated 24 Oct 2024, 09:00</p>
+
+      <Toast toast={toast} onDismiss={dismiss} />
+    </PortalShell>
   );
 }

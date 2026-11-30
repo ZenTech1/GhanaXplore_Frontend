@@ -1,8 +1,11 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { Reveal } from '@/components/ui/Reveal';
+import { OfflineGuideCard, useOfflineDownload } from './OfflineGuideCard';
+import { AttractionDetailFromApi } from './AttractionDetailFromApi';
 
 interface ReviewItem {
   author: string;
@@ -32,6 +35,7 @@ interface AttractionDetailData {
   momoSupported: boolean;
   lowSignal: boolean;
   familyFriendly: boolean;
+  highlights: string[];
   proTips: {
     eat: string;
     wear: string;
@@ -74,6 +78,12 @@ const ATTRACTIONS_DETAIL_DATA: Record<string, AttractionDetailData> = {
     momoSupported: true,
     lowSignal: false,
     familyFriendly: true,
+    highlights: [
+      'Walk through the original dungeons where enslaved people were held before the Door of No Return',
+      'Explore the historic castle walls and military fortifications overlooking the Atlantic Ocean',
+      "Visit the museum with rare artifacts documenting the Gold Coast's colonial and pre-colonial history",
+      'Attend the nightly candlelight ceremony honoring the memory of those who passed through',
+    ],
     proTips: {
       eat: 'Try fresh lobster and grilled tilapia at the seaside restaurants right next to the castle.',
       wear: 'Cool clothing and comfortable walking shoes. A hat and sunscreen are highly recommended.'
@@ -130,6 +140,12 @@ const ATTRACTIONS_DETAIL_DATA: Record<string, AttractionDetailData> = {
     momoSupported: true,
     lowSignal: true,
     familyFriendly: true,
+    highlights: [
+      'Walk the 330-metre canopy walkway suspended 30 metres above the rainforest floor',
+      'Spot forest elephants, Diana monkeys, and over 200 bird species from the treetop vantage point',
+      'Take a guided night walk through the forest to hear the sounds of the jungle at dusk',
+      'Visit the visitor centre to learn about Ghana rainforest conservation programmes',
+    ],
     proTips: {
       eat: 'Try the authentic Fante Kenkey at the nearby roadside stalls for a true Central Region taste.',
       wear: 'Comfortable hiking boots and lightweight, breathable cotton clothing to manage the humidity.'
@@ -186,6 +202,12 @@ const ATTRACTIONS_DETAIL_DATA: Record<string, AttractionDetailData> = {
     momoSupported: true,
     lowSignal: false,
     familyFriendly: true,
+    highlights: [
+      'Watch master weavers operate traditional wooden looms with remarkable speed and precision',
+      'Try weaving your own strip of Kente cloth under the guidance of an experienced craftsperson',
+      'Purchase authentic Kente cloth directly from the cooperative at fair community prices',
+      'Learn the symbolic meaning behind different Kente patterns used by Ashanti royalty',
+    ],
     proTips: {
       eat: 'Enjoy authentic Ashanti Fufu with Light Soup or Goat Soup at the local eateries in Bonwire.',
       wear: 'Casual clothes. Be prepared for outdoor walking under covered weaving structures.'
@@ -242,6 +264,12 @@ const ATTRACTIONS_DETAIL_DATA: Record<string, AttractionDetailData> = {
     momoSupported: true,
     lowSignal: true,
     familyFriendly: true,
+    highlights: [
+      'Go on a morning walking safari with armed rangers right next to elephant herds at the watering holes',
+      'Watch elephants, warthogs, baboons and green monkeys from the Mole Motel veranda at sunset',
+      'Take a drive safari through the savannah to reach harder-to-access areas of the 4,840 km² park',
+      'Visit Larabanga, home to the oldest mosque in Ghana, just 10 km from the park entrance',
+    ],
     proTips: {
       eat: "Dine at the Mole Motel restaurant, which overlooks the park's main watering holes where elephants bathe.",
       wear: 'Earth-toned, lightweight clothing and sturdy closed shoes. Avoid bright colors that might startle animals.'
@@ -298,6 +326,12 @@ const ATTRACTIONS_DETAIL_DATA: Record<string, AttractionDetailData> = {
     momoSupported: true,
     lowSignal: false,
     familyFriendly: true,
+    highlights: [
+      'See the twin male and female waterfalls that create a dazzling rainbow when they merge during rainy season',
+      'Hike through lush jungle to reach the famous Umbrella Rock balancing precariously at the cliff edge',
+      'Find the rare three-headed palm tree, one of the most photographed natural curiosities in Ghana',
+      'Swim in the natural pool at the base of the falls during the dry season with your guide',
+    ],
     proTips: {
       eat: 'Pack a picnic lunch to enjoy at the falls, or buy street snacks like plantain chips from local vendors.',
       wear: 'Sturdy shoes with good grip for the hike to Umbrella Rock. Bring swimwear and a change of clothes.'
@@ -354,6 +388,12 @@ const ATTRACTIONS_DETAIL_DATA: Record<string, AttractionDetailData> = {
     momoSupported: true,
     lowSignal: false,
     familyFriendly: true,
+    highlights: [
+      "Visit the mausoleum shaped like an inverted sword - a symbol of peace in Akan culture - where Nkrumah rests",
+      "Explore the museum with personal items, speeches, letters and photographs from Ghana's first president",
+      'Stroll through the manicured gardens with fountains and elegant sculptures of pan-African leaders',
+      'Attend the annual Independence Day ceremony held on March 6th at the adjacent Black Star Square',
+    ],
     proTips: {
       eat: 'Try delicious Jollof rice and Kelewele at restaurants in the nearby arts center or downtown Accra.',
       wear: 'Standard casual wear. Walking is mostly on paved paths, so any comfortable shoes are fine.'
@@ -410,6 +450,12 @@ const ATTRACTIONS_DETAIL_DATA: Record<string, AttractionDetailData> = {
     momoSupported: true,
     lowSignal: false,
     familyFriendly: true,
+    highlights: [
+      'Navigate the labyrinthine stalls with an expert local guide who knows the best fabric vendors',
+      "Bargain for vibrant wax-print fabrics worn by everyone from market traders to Accra's fashionistas",
+      'Sample street food classics including Kelewele, Waakye, and fresh coconut water from the vendors',
+      'Visit the bead and craft section to pick up handmade jewellery straight from the artisans',
+    ],
     proTips: {
       eat: 'Try hot Kelewele (spiced fried plantain) or Waakye from the famous food stalls inside the market.',
       wear: 'Casual clothes and secure closed-toe walking shoes. Avoid carrying bulky bags.'
@@ -447,832 +493,1211 @@ const ATTRACTIONS_DETAIL_DATA: Record<string, AttractionDetailData> = {
 };
 
 // ---------------------------------------------------------------------------
-// Reveal-on-scroll hook (bidirectional)
-//
-// A single shared IntersectionObserver watches every element that carries a
-// `data-reveal="<key>"` attribute. Unlike a "reveal once" observer, this one
-// keeps every target under observation for the life of the page and toggles
-// membership in `revealed` both ways:
-//   - entry.isIntersecting === true  -> add the key  (animate in)
-//   - entry.isIntersecting === false -> remove the key (reset for next time)
-// Combined with the CSS transitions (which already animate both toward and
-// away from `.is-visible`), this makes sections/elements animate in when
-// scrolled to from either direction, and re-animate every time they're
-// scrolled back into view. Because IntersectionObserver fires an initial
-// callback for anything already on-screen, elements visible at load/refresh
-// still reveal immediately with no extra logic needed.
-//
-// rootMargin is asymmetric on purpose: a small negative bottom margin means
-// a section counts as "in view" a little before it's fully on screen when
-// scrolling down, while a small negative top margin does the same when
-// scrolling up — so the animation starts just before the section is front
-// and center rather than only after it's already fully visible.
+// Shared assets & helpers
 // ---------------------------------------------------------------------------
-function useReveal() {
-  const [revealed, setRevealed] = useState<Set<string>>(() => new Set());
 
-  useEffect(() => {
-    const observer = new IntersectionObserver(
-      (entries) => {
-        setRevealed((prev) => {
-          let changed = false;
-          const next = new Set(prev);
-          entries.forEach((entry) => {
-            const key = entry.target.getAttribute('data-reveal');
-            if (!key) return;
-            if (entry.isIntersecting) {
-              if (!next.has(key)) {
-                next.add(key);
-                changed = true;
-              }
-            } else {
-              if (next.has(key)) {
-                next.delete(key);
-                changed = true;
-              }
-            }
-          });
-          return changed ? next : prev;
-        });
-      },
-      { threshold: 0.12, rootMargin: '-8% 0px -8% 0px' }
-    );
+const FOOD_IMAGE =
+  'https://lh3.googleusercontent.com/aida-public/AB6AXuDzqfoUKB-JluYhQRkpZF78-0zcXj7KCpby5g10mX5au4llfw_IL2GNeZmz4C-7mvScYGHObIaY0xMbB8CiieG_ruA8m37MtvE8TjdJnnm1-O0lIFz_oJWurAX3vgwmfCC5lUmchKQVMj-IZtn5SjjQ8efR5Yz7fMEZIJyua5qLCQJt5j9K5Bx4O-_r7DlIV7KmCI4WBxxjbhp_PsFvsz-0r9SsOf5xhA87rSZ5aiav1u7waJAtbwwxppGOe1uq3N4Zkl2GVwBKwtX3';
 
-    const targets = document.querySelectorAll('[data-reveal]');
-    targets.forEach((el) => observer.observe(el));
+const TRAVELLER_AVATARS = [
+  'https://lh3.googleusercontent.com/aida-public/AB6AXuCfrmUxozhCfkDvByI9bIBYsl8Dyj6E110SARSC2I1A69JurIL89x8GX3oQd1bphWKFEWKBuPuBRUjCaTr-D2FjKEdHzTXakvST-2meyYI4fTi7Tyt7Dd1LuP_-ulXmsPhEBOHZPTYGP225p-CHWQcMav_pTXDYRDvQctZJysLGPYJqeBkpSHEssK3_YwAs83NxJSxeb2PNlp7haeAthQSeQfcN9nWupMeO7leeP0m6FDD_BVY7z36WzcH0uu34NATGMPk8x2Nd7vwT',
+  'https://lh3.googleusercontent.com/aida-public/AB6AXuDxBlF6ZVtb-mKB1IfrGGTLuJcN5NRZASkydMHaF8HYHcp10R2_ram0m6URTxUsucPfu8gRs3HOxxAY7wADIziN3KQOORag7ypZO3tcLP7C5fDGhkr-3fkvP5TnSuivo5S47Hn1GrTGLHSNP68a355Xl728i_bPhbKs8kZ84rFVx9GvDvFjDYZFv3kbUtLQTp2dGXCTmE72kyUqbcPHCPcu-Vfyw6e4qcdozyZS5RNAszWNQKCoC7sP5uPwOxtnuOPsaxHDPrfD0Y9P',
+];
 
-    return () => observer.disconnect();
-  }, []);
+const SECTIONS = [
+  { id: 'overview', label: 'Overview' },
+  { id: 'highlights', label: 'Highlights' },
+  { id: 'know', label: 'What to know' },
+  { id: 'location', label: 'Location' },
+  { id: 'reviews', label: 'Reviews' },
+];
 
-  return revealed;
+const SAVED_KEY = 'ghx:saved-attractions';
+const MAX_GUESTS = 15;
+const OFFLINE_SIZE_MB = 12;
+
+interface GalleryItem {
+  src: string;
+  alt: string;
+  caption: string;
 }
 
+function parsePrice(price: string) {
+  const n = parseInt(price.replace(/[^\d]/g, ''), 10);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function toISODate(d: Date) {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function formatDate(iso: string) {
+  if (!iso) return '';
+  return new Date(`${iso}T00:00:00`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+}
+
+function Stars({ rating, className = 'text-[16px]' }: { rating: number; className?: string }) {
+  return (
+    <span className="inline-flex text-secondary-fixed-dim" aria-label={`${rating} out of 5 stars`}>
+      {Array.from({ length: 5 }).map((_, i) => (
+        <span
+          key={i}
+          aria-hidden="true"
+          className={`material-symbols-outlined ${className} ${i < Math.round(rating) ? '' : 'text-outline-variant'}`}
+          style={i < Math.round(rating) ? { fontVariationSettings: "'FILL' 1" } : undefined}
+        >
+          star
+        </span>
+      ))}
+    </span>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Booking pieces
+// ---------------------------------------------------------------------------
+
+interface BookingState {
+  date: string;
+  setDate: (v: string) => void;
+  guests: number;
+  setGuests: (v: number) => void;
+  today: string;
+  dateError: boolean;
+}
+
+function BookingFields({ booking, dateInputRef, idPrefix }: { booking: BookingState; dateInputRef?: React.Ref<HTMLInputElement>; idPrefix: string }) {
+  const { date, setDate, guests, setGuests, today, dateError } = booking;
+
+  const quickDates = useMemo(() => {
+    if (!today) return [];
+    const base = new Date(`${today}T00:00:00`);
+    const tomorrow = new Date(base);
+    tomorrow.setDate(base.getDate() + 1);
+    const saturday = new Date(base);
+    const add = (6 - base.getDay() + 7) % 7 || 7;
+    saturday.setDate(base.getDate() + add);
+    return [
+      { label: 'Today', value: toISODate(base) },
+      { label: 'Tomorrow', value: toISODate(tomorrow) },
+      { label: `Sat ${saturday.getDate()}`, value: toISODate(saturday) },
+    ];
+  }, [today]);
+
+  const showError = dateError && !date;
+
+  return (
+    <div>
+      <div
+        className={`overflow-hidden rounded-2xl border bg-surface-container-lowest transition duration-300 focus-within:ring-4 ${
+          showError ? 'border-error focus-within:ring-error/10' : 'border-outline-variant focus-within:border-primary focus-within:ring-primary/10'
+        }`}
+      >
+        <label htmlFor={`${idPrefix}-date`} className="block cursor-pointer border-b border-outline-variant/70 px-4 py-3">
+          <span className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-on-surface-variant">Visit date</span>
+          <input
+            ref={dateInputRef}
+            id={`${idPrefix}-date`}
+            type="date"
+            value={date}
+            min={today || undefined}
+            onChange={(e) => setDate(e.target.value)}
+            aria-invalid={showError}
+            className="mt-1 block w-full cursor-pointer border-0 bg-transparent p-0 text-[15px] text-on-surface focus:outline-none focus:ring-0"
+          />
+        </label>
+        <div className="flex items-center justify-between px-4 py-3">
+          <div>
+            <span id={`${idPrefix}-guests`} className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-on-surface-variant">
+              Guests
+            </span>
+            <p className="mt-1 text-[15px] text-on-surface" aria-live="polite">
+              <span key={guests} className="tabular inline-block animate-fade-in">
+                {guests}
+              </span>{' '}
+              {guests === 1 ? 'guest' : 'guests'}
+            </p>
+          </div>
+          <div className="flex items-center gap-2" role="group" aria-labelledby={`${idPrefix}-guests`}>
+            {[
+              { icon: 'remove', label: 'Remove a guest', disabled: guests <= 1, next: guests - 1 },
+              { icon: 'add', label: 'Add a guest', disabled: guests >= MAX_GUESTS, next: guests + 1 },
+            ].map((b) => (
+              <button
+                key={b.icon}
+                type="button"
+                aria-label={b.label}
+                disabled={b.disabled}
+                onClick={() => setGuests(b.next)}
+                className="press flex h-9 w-9 items-center justify-center rounded-full border border-outline-variant text-on-surface transition-colors hover:border-on-surface/40 disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:border-outline-variant"
+              >
+                <span className="material-symbols-outlined text-[18px]">{b.icon}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {showError && (
+        <p role="alert" className="mt-2 flex animate-slide-down items-center gap-1.5 text-[13px] text-error">
+          <span className="material-symbols-outlined text-[16px]">error</span>
+          Pick a date to check availability.
+        </p>
+      )}
+
+      {quickDates.length > 0 && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          {quickDates.map((q) => {
+            const active = date === q.value;
+            return (
+              <button
+                key={q.label}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setDate(q.value)}
+                className={`press rounded-full border px-3 py-1.5 text-[13px] font-medium transition-all duration-300 ${
+                  active
+                    ? 'border-ink bg-ink text-white'
+                    : 'border-outline-variant bg-surface-container-lowest text-on-surface-variant hover:border-on-surface/30 hover:text-on-surface'
+                }`}
+              >
+                {q.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PriceBreakdown({ unitPrice, guests, priceUnit }: { unitPrice: number; guests: number; priceUnit: string }) {
+  if (unitPrice === 0) {
+    return (
+      <div className="flex items-center justify-between text-[14px]">
+        <span className="text-on-surface-variant">
+          Entry for {guests} {guests === 1 ? 'guest' : 'guests'}
+        </span>
+        <span className="font-semibold text-primary">Free</span>
+      </div>
+    );
+  }
+  const subtotal = unitPrice * guests;
+  const fee = Math.round(subtotal * 0.05);
+  const unitLabel = priceUnit.replace('/', '').trim();
+  return (
+    <dl className="space-y-2.5 text-[14px]">
+      <div className="flex items-center justify-between">
+        <dt className="text-on-surface-variant">
+          <span className="tabular">₵{unitPrice}</span> × <span className="tabular">{guests}</span> {guests === 1 ? 'guest' : 'guests'}
+          {unitLabel === 'day' && <span className="text-outline"> · per day</span>}
+        </dt>
+        <dd className="tabular text-on-surface">₵{subtotal}</dd>
+      </div>
+      <div className="flex items-center justify-between">
+        <dt className="text-on-surface-variant" title="Covers secure MoMo/card processing and 24/7 traveller support">
+          <span className="underline decoration-outline-variant decoration-dotted underline-offset-4">Service fee</span>
+        </dt>
+        <dd className="tabular text-on-surface">₵{fee}</dd>
+      </div>
+      <div className="flex items-center justify-between border-t border-outline-variant/70 pt-3 text-[15px] font-semibold">
+        <dt>Total</dt>
+        <dd key={subtotal} className="tabular animate-fade-in">
+          ₵{subtotal + fee}
+        </dd>
+      </div>
+    </dl>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Lightbox
+// ---------------------------------------------------------------------------
+
+function Lightbox({
+  items,
+  index,
+  onClose,
+  onIndex,
+}: {
+  items: GalleryItem[];
+  index: number;
+  onClose: () => void;
+  onIndex: (i: number) => void;
+}) {
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const touchX = useRef<number | null>(null);
+  const count = items.length;
+  const go = useCallback((delta: number) => onIndex((index + delta + count) % count), [index, count, onIndex]);
+
+  useEffect(() => {
+    closeRef.current?.focus();
+  }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+      if (e.key === 'ArrowRight') go(1);
+      if (e.key === 'ArrowLeft') go(-1);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [go, onClose]);
+
+  const item = items[index];
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Photo gallery"
+      className="fixed inset-0 z-[80] flex animate-fade-in flex-col bg-ink/95 text-white"
+      style={{ animationDuration: '0.35s' }}
+    >
+      <div className="flex items-center justify-between px-4 py-4 md:px-8">
+        <p className="tabular text-[14px] text-white/70">
+          {index + 1} / {count}
+        </p>
+        <button
+          ref={closeRef}
+          onClick={onClose}
+          className="press inline-flex items-center gap-1.5 rounded-full px-3 py-2 text-[14px] font-medium text-white/90 transition-colors hover:bg-white/10"
+        >
+          <span className="material-symbols-outlined text-[20px]">close</span>
+          Close
+        </button>
+      </div>
+
+      <div
+        className="relative flex min-h-0 flex-1 items-center justify-center px-4 md:px-24"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) onClose();
+        }}
+        onTouchStart={(e) => {
+          touchX.current = e.touches[0].clientX;
+        }}
+        onTouchEnd={(e) => {
+          if (touchX.current === null) return;
+          const dx = e.changedTouches[0].clientX - touchX.current;
+          if (Math.abs(dx) > 40) go(dx < 0 ? 1 : -1);
+          touchX.current = null;
+        }}
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img key={index} src={item.src} alt={item.alt} className="max-h-full max-w-full animate-scale-in rounded-xl object-contain shadow-lift" />
+
+        {count > 1 && (
+          <>
+            <button
+              onClick={() => go(-1)}
+              aria-label="Previous photo"
+              className="press absolute left-3 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20 md:left-8 md:h-12 md:w-12"
+            >
+              <span className="material-symbols-outlined">chevron_left</span>
+            </button>
+            <button
+              onClick={() => go(1)}
+              aria-label="Next photo"
+              className="press absolute right-3 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20 md:right-8 md:h-12 md:w-12"
+            >
+              <span className="material-symbols-outlined">chevron_right</span>
+            </button>
+          </>
+        )}
+      </div>
+
+      <p key={`cap-${index}`} className="mx-auto max-w-2xl animate-fade-in px-6 pt-4 text-center text-[14px] leading-relaxed text-white/75">
+        {item.caption}
+      </p>
+
+      <div className="flex justify-center gap-2 overflow-x-auto px-4 py-4 hide-scrollbar" style={{ paddingBottom: 'calc(1rem + env(safe-area-inset-bottom))' }}>
+        {items.map((g, i) => (
+          <button
+            key={g.src + i}
+            onClick={() => onIndex(i)}
+            aria-label={`Show photo ${i + 1}`}
+            aria-current={i === index}
+            className={`h-14 w-20 shrink-0 overflow-hidden rounded-lg transition-all duration-300 ${
+              i === index ? 'opacity-100 ring-2 ring-white ring-offset-2 ring-offset-ink' : 'opacity-45 hover:opacity-80'
+            }`}
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={g.src} alt="" className="h-full w-full object-cover" />
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Page
+// ---------------------------------------------------------------------------
+
 export function AttractionDetail({ id = 'kakum-national-park' }: AttractionDetailProps) {
+  return <AttractionDetailFromApi id={id} />;
+}
+
+function CuratedAttractionDetail({ id = 'kakum-national-park' }: AttractionDetailProps) {
   const router = useRouter();
   const [isFavorite, setIsFavorite] = useState(false);
-  const [downloadingOffline, setDownloadingOffline] = useState(false);
-  const [downloaded, setDownloaded] = useState(false);
-
-  // Hero visibility (load-in animation, not scroll-driven)
-  const [isVisible, setIsVisible] = useState(false);
-
-  // Scroll/section reveal state, keyed by data-reveal id
-  const revealed = useReveal();
 
   // Normalize id or fallback to kakum if not found
   const normalizedId = ATTRACTIONS_DETAIL_DATA[id] ? id : 'kakum-national-park';
   const data = ATTRACTIONS_DETAIL_DATA[normalizedId];
+  const unitPrice = parsePrice(data.price);
+  const isFree = unitPrice === 0;
 
-  const handleDownloadOffline = () => {
-    setDownloadingOffline(true);
-    setTimeout(() => {
-      setDownloadingOffline(false);
-      setDownloaded(true);
-    }, 1500);
+  // Booking
+  const [date, setDate] = useState('');
+  const [guests, setGuests] = useState(2);
+  const [today, setToday] = useState('');
+  const [dateError, setDateError] = useState(false);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const dateInputRef = useRef<HTMLInputElement>(null);
+  const booking: BookingState = { date, setDate, guests, setGuests, today, dateError };
+  const subtotal = unitPrice * guests;
+  const total = isFree ? 0 : subtotal + Math.round(subtotal * 0.05);
+
+  // Gallery
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [slide, setSlide] = useState(0);
+  const carouselRef = useRef<HTMLDivElement>(null);
+
+  const [activeSection, setActiveSection] = useState(SECTIONS[0].id);
+  const [toast, setToast] = useState<{ id: number; text: string } | null>(null);
+
+  const offline = useOfflineDownload({
+    id: data.id,
+    description: data.paragraphs.join('\n\n'),
+    foodGuide: data.proTips.eat,
+    languageTips: data.etiquette.items.join('\n'),
+    images: [data.desktopHeroImage],
+    sizeMB: OFFLINE_SIZE_MB,
+  });
+
+  const gallery = useMemo<GalleryItem[]>(() => {
+    const items: GalleryItem[] = [{ src: data.desktopHeroImage, alt: data.name, caption: `${data.name} — ${data.region}` }];
+    if (data.mobileHeroImage !== data.desktopHeroImage) {
+      items.push({ src: data.mobileHeroImage, alt: `${data.name}, another view`, caption: data.descriptionTitle });
+    }
+    items.push({ src: FOOD_IMAGE, alt: `Local dishes near ${data.name}`, caption: `Eat nearby — ${data.proTips.eat}` });
+    items.push({ src: data.mapImage, alt: `Map of the area around ${data.name}`, caption: `${data.locationText} · ${data.estimatedTravel}` });
+    return items;
+  }, [data]);
+
+  const recommendations = useMemo(
+    () => Object.values(ATTRACTIONS_DETAIL_DATA).filter((item) => item.id !== normalizedId).slice(0, 3),
+    [normalizedId],
+  );
+
+  useEffect(() => {
+    setToday(toISODate(new Date()));
+  }, []);
+
+  // Share the saved list with the catalog hearts.
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(SAVED_KEY) || '{}') as Record<string, boolean>;
+      setIsFavorite(!!saved[data.id]);
+    } catch {
+      /* ignore */
+    }
+  }, [data.id]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = window.setTimeout(() => setToast(null), 2600);
+    return () => window.clearTimeout(t);
+  }, [toast]);
+
+  // Lock page scroll behind overlays.
+  useEffect(() => {
+    if (!sheetOpen && lightboxIndex === null) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prev;
+    };
+  }, [sheetOpen, lightboxIndex]);
+
+  useEffect(() => {
+    if (!sheetOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSheetOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [sheetOpen]);
+
+  // Section nav: highlight whichever section sits in the reading band.
+  useEffect(() => {
+    if (typeof IntersectionObserver === 'undefined') return;
+    const els = SECTIONS.map((s) => document.getElementById(s.id)).filter((el): el is HTMLElement => !!el);
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) setActiveSection(entry.target.id);
+        });
+      },
+      { rootMargin: '-30% 0px -60% 0px' },
+    );
+    els.forEach((el) => observer.observe(el));
+    return () => observer.disconnect();
+  }, []);
+
+  const toggleFavorite = () => {
+    const next = !isFavorite;
+    setIsFavorite(next);
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(SAVED_KEY) || '{}') as Record<string, boolean>;
+      saved[data.id] = next;
+      window.localStorage.setItem(SAVED_KEY, JSON.stringify(saved));
+    } catch {
+      /* ignore */
+    }
+    setToast({ id: Date.now(), text: next ? 'Saved to your trip list' : 'Removed from your trip list' });
   };
 
   const handleShare = () => {
-    if (typeof window !== 'undefined' && navigator.share) {
-      navigator.share({
-        title: `${data.name} — GhanaXplore`,
-        url: window.location.href,
-      }).catch(() => {});
-    } else if (typeof window !== 'undefined') {
-      navigator.clipboard.writeText(window.location.href);
-      alert('Link copied to clipboard!');
+    if (typeof window === 'undefined') return;
+    if (navigator.share) {
+      navigator
+        .share({
+          title: `${data.name} — GhanaXplore`,
+          url: window.location.href,
+        })
+        .catch(() => {});
+    } else {
+      navigator.clipboard?.writeText(window.location.href);
+      setToast({ id: Date.now(), text: 'Link copied to clipboard' });
     }
   };
 
   const handleBookNow = () => {
-    alert(`Booking initiated for ${data.name}! We are redirecting you to our secure payment gateway.`);
+    if (!date) {
+      setDateError(true);
+      if (window.matchMedia('(min-width: 1024px)').matches) {
+        dateInputRef.current?.focus();
+      } else {
+        setSheetOpen(true);
+      }
+      return;
+    }
+    setSheetOpen(false);
+    alert(
+      `Booking initiated for ${data.name} on ${formatDate(date)} for ${guests} ${guests === 1 ? 'guest' : 'guests'}! We are redirecting you to our secure payment gateway.`,
+    );
   };
 
-  // Get dynamic recommendations
-  const getRecommendations = () => {
-    const list = Object.values(ATTRACTIONS_DETAIL_DATA);
-    return list.filter((item) => item.id !== normalizedId).slice(0, 3);
+  const onCarouselScroll = () => {
+    const el = carouselRef.current;
+    if (!el) return;
+    setSlide(Math.round(el.scrollLeft / el.clientWidth));
   };
 
-  const recommendations = getRecommendations();
+  const scrollToSection = (e: React.MouseEvent<HTMLAnchorElement>, sectionId: string) => {
+    e.preventDefault();
+    document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    setActiveSection(sectionId);
+  };
 
-  // Trigger the hero load-in animation on mount. We wait for two animation
-  // frames so the browser has actually painted the "hidden" (opacity: 0)
-  // state before we flip to visible — this guarantees the CSS transition
-  // plays reliably on every load/refresh, instead of racing an arbitrary
-  // setTimeout against paint timing.
-  useEffect(() => {
-    let raf2 = 0;
-    const raf1 = requestAnimationFrame(() => {
-      raf2 = requestAnimationFrame(() => setIsVisible(true));
-    });
-    return () => {
-      cancelAnimationFrame(raf1);
-      if (raf2) cancelAnimationFrame(raf2);
-    };
-  }, []);
+  const directionsHref = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${data.name}, ${data.locationText}`)}`;
+  const container = 'mx-auto max-w-7xl px-container-padding-mobile md:px-10 lg:px-container-padding-desktop';
+  const restTiles = gallery.slice(1, 4);
+  const features = [
+    { show: true, icon: 'download_for_offline', label: 'Offline guide' },
+    { show: data.momoSupported, icon: 'account_balance_wallet', label: 'MoMo accepted' },
+    { show: data.lowSignal, icon: 'signal_cellular_off', label: 'Low signal area' },
+    { show: data.familyFriendly, icon: 'family_restroom', label: 'Family friendly' },
+  ].filter((f) => f.show);
+
+  const saveIcon = (
+    <span
+      key={isFavorite ? 'on' : 'off'}
+      className={`material-symbols-outlined text-[20px] ${isFavorite ? 'animate-scale-in text-clay' : ''}`}
+      style={isFavorite ? { fontVariationSettings: "'FILL' 1" } : undefined}
+    >
+      favorite
+    </span>
+  );
 
   return (
-    <div className="w-full bg-background font-body-md text-on-background selection:bg-secondary-container/30 pb-0">
-      <style>{`
-        .bento-grid-custom {
-          display: grid;
-          grid-template-columns: repeat(12, 1fr);
-          gap: 24px;
-        }
-        .glass-card-custom {
-          background: rgba(255, 255, 255, 0.7);
-          backdrop-filter: blur(12px);
-          -webkit-backdrop-filter: blur(12px);
-          border: 1px solid rgba(255, 255, 255, 0.3);
-        }
-        .hero-gradient-custom {
-          background: linear-gradient(to bottom, rgba(0,0,0,0.4) 0%, rgba(0,0,0,0) 30%, rgba(0,0,0,0) 70%, rgba(252,249,248,1) 100%);
-        }
-        
-        /* Animation Classes */
-        .animate-fade-up {
-          opacity: 0;
-          transform: translateY(30px);
-          transition: all 0.7s cubic-bezier(0.16, 1, 0.3, 1);
-        }
-        .animate-fade-up.is-visible {
-          opacity: 1;
-          transform: translateY(0);
-        }
-        
-        .animate-fade-left {
-          opacity: 0;
-          transform: translateX(-30px);
-          transition: all 0.7s cubic-bezier(0.16, 1, 0.3, 1);
-        }
-        .animate-fade-left.is-visible {
-          opacity: 1;
-          transform: translateX(0);
-        }
-        
-        .animate-fade-right {
-          opacity: 0;
-          transform: translateX(30px);
-          transition: all 0.7s cubic-bezier(0.16, 1, 0.3, 1);
-        }
-        .animate-fade-right.is-visible {
-          opacity: 1;
-          transform: translateX(0);
-        }
-        
-        .animate-fade-scale {
-          opacity: 0;
-          transform: scale(0.95);
-          transition: all 0.7s cubic-bezier(0.16, 1, 0.3, 1);
-        }
-        .animate-fade-scale.is-visible {
-          opacity: 1;
-          transform: scale(1);
-        }
-        
-        .animate-stagger-item {
-          opacity: 0;
-          transform: translateY(20px) scale(0.97);
-          transition: all 0.7s cubic-bezier(0.16, 1, 0.3, 1);
-        }
-        .animate-stagger-item.is-visible {
-          opacity: 1;
-          transform: translateY(0) scale(1);
-        }
-        
-        .animate-hero {
-          opacity: 0;
-          transition: all 1s cubic-bezier(0.16, 1, 0.3, 1);
-        }
-        .animate-hero.is-visible {
-          opacity: 1;
-        }
-        
-        .animate-mobile-card {
-          opacity: 0;
-          transform: translateY(30px);
-          transition: all 0.7s cubic-bezier(0.16, 1, 0.3, 1);
-        }
-        .animate-mobile-card.is-visible {
-          opacity: 1;
-          transform: translateY(0);
-        }
-        
-        .hide-scrollbar::-webkit-scrollbar {
-          display: none;
-        }
-        .hide-scrollbar {
-          -ms-overflow-style: none;
-          scrollbar-width: none;
-        }
-      `}</style>
+    <div className="w-full bg-background text-on-surface">
+      {/* ============================================================ */}
+      {/* Mobile gallery — swipeable, full-bleed                        */}
+      {/* ============================================================ */}
+      <section className="relative md:hidden" aria-label="Photos">
+        <div
+          ref={carouselRef}
+          onScroll={onCarouselScroll}
+          className="flex h-[58vh] min-h-[360px] snap-x snap-mandatory overflow-x-auto hide-scrollbar"
+        >
+          {gallery.map((g, i) => (
+            <button
+              key={g.src + i}
+              type="button"
+              onClick={() => setLightboxIndex(i)}
+              aria-label={`Open photo ${i + 1} of ${gallery.length}`}
+              className="relative h-full w-full shrink-0 snap-center"
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={g.src} alt={g.alt} loading={i === 0 ? 'eager' : 'lazy'} className="h-full w-full object-cover" />
+            </button>
+          ))}
+        </div>
+        <div className="pointer-events-none absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-ink/45 to-transparent" />
 
-      {/* ========================================== */}
-      {/* DESKTOP LAYOUT (md and above)              */}
-      {/* ========================================== */}
-      <div className="hidden md:block">
-        {/* Hero Section */}
-        <section className="relative w-full h-[716px] min-h-[500px] flex items-end overflow-hidden">
-          <div className={`absolute inset-0 z-0 animate-hero ${isVisible ? 'is-visible' : ''}`} style={{ transitionDelay: '0.1s' }}>
-            <div
-              className="w-full h-full bg-cover bg-center"
-              style={{
-                backgroundImage: `url('${data.desktopHeroImage}')`,
-              }}
-            />
-            <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />
-          </div>
-          <div className="relative z-10 max-w-7xl mx-auto w-full px-container-padding-desktop pb-12">
-            <div className={`flex flex-col gap-4 max-w-2xl animate-fade-up ${isVisible ? 'is-visible' : ''}`} style={{ transitionDelay: '0.3s' }}>
-              <div className="flex items-center gap-3">
-                <span className="bg-secondary-container text-on-secondary-container px-4 py-1 rounded-full font-label-lg text-label-lg flex items-center gap-1">
-                  <span className="material-symbols-outlined text-[18px]" style={{ fontVariationSettings: "'FILL' 1" }}>
-                    stars
-                  </span>
-                  Must Visit
-                </span>
-                <span className="text-white/80 font-label-lg text-label-lg uppercase tracking-widest flex items-center gap-2">
-                  <span className="material-symbols-outlined text-[18px]">location_on</span>
-                  {data.region}
-                </span>
-              </div>
-              <h1 className="font-display-lg text-display-lg text-white leading-tight">
-                {data.name}
-              </h1>
-              <p className="text-white/90 font-body-lg text-body-lg max-w-xl">
-                {data.paragraphs[0]}
-              </p>
-            </div>
-          </div>
-        </section>
-
-        {/* Main Content & Sidebar */}
-        <section className="max-w-7xl mx-auto px-container-padding-desktop py-12">
-          <div className="grid grid-cols-12 gap-12">
-            {/* Left: Content (col-span-8) */}
-            <div className="col-span-8 flex flex-col gap-section-gap">
-              {/* Essential Stats */}
-              <div data-reveal="stats" className="grid grid-cols-3 gap-6">
-                {[
-                  { delay: 0.1, label: 'Entry Fee', value: data.price, unit: data.priceUnit, col: 1 },
-                  { delay: 0.2, label: 'Readiness Score', value: `${data.readinessPct}%`, unit: data.readinessText, col: 2 },
-                  { delay: 0.3, label: 'Categories', value: data.categories.join(' · '), unit: '', col: 3 }
-                ].map((stat, idx) => (
-                  <div 
-                    key={idx}
-                    className={`animate-fade-up ${revealed.has('stats') ? 'is-visible' : ''} bg-surface-container-low p-6 rounded-2xl border border-outline-variant/30 flex flex-col gap-2`}
-                    style={{ transitionDelay: `${stat.delay}s` }}
-                  >
-                    <span className="text-outline font-label-lg text-label-lg uppercase">{stat.label}</span>
-                    <div className="flex items-baseline gap-1">
-                      <span className="font-headline-md text-headline-md text-primary">{stat.value}</span>
-                      {stat.unit && <span className="text-on-surface-variant font-label-sm text-label-sm">{stat.unit}</span>}
-                    </div>
-                    {stat.label === 'Categories' && (
-                      <div className="flex flex-wrap gap-2 pt-1">
-                        {data.categories.map((cat) => (
-                          <span key={cat} className="bg-secondary-fixed text-on-secondary-fixed-variant px-3 py-1 rounded-full text-label-sm font-label-sm">
-                            {cat}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                    {stat.label === 'Readiness Score' && (
-                      <div className="flex items-center gap-2">
-                        <span className="material-symbols-outlined text-primary" style={{ fontVariationSettings: "'FILL' 1" }}>
-                          verified
-                        </span>
-                        <span className="text-primary font-label-sm text-label-sm">{data.readinessText}</span>
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-
-              {/* Description */}
-              <div data-reveal="description" className={`flex flex-col gap-6 animate-fade-up ${revealed.has('description') ? 'is-visible' : ''}`} style={{ transitionDelay: '0.1s' }}>
-                <h2 className="font-headline-lg text-headline-lg text-primary">{data.descriptionTitle}</h2>
-                <div className="space-y-4 text-on-surface-variant font-body-lg text-body-lg leading-relaxed">
-                  {data.paragraphs.map((para, idx) => (
-                    <p key={idx}>{para}</p>
-                  ))}
-                </div>
-              </div>
-
-              {/* Tips / Heritage Section (Bento Style) */}
-              <div data-reveal="tips" className="bento-grid-custom">
-                <div className={`col-span-7 bg-primary-container text-on-primary-container p-8 rounded-[32px] flex flex-col justify-between min-h-[300px] animate-fade-up ${revealed.has('tips') ? 'is-visible' : ''}`} style={{ transitionDelay: '0.1s' }}>
-                  <div>
-                    <h3 className="font-headline-md text-headline-md mb-4 text-white">Local Guide: Pro Tips</h3>
-                    <ul className="space-y-4 text-white">
-                      <li className="flex gap-4">
-                        <span className="material-symbols-outlined text-secondary-fixed-dim">restaurant</span>
-                        <p className="font-body-md text-body-md">
-                          <span className="font-bold">Eat:</span> {data.proTips.eat}
-                        </p>
-                      </li>
-                      <li className="flex gap-4">
-                        <span className="material-symbols-outlined text-secondary-fixed-dim">eco</span>
-                        <p className="font-body-md text-body-md">
-                          <span className="font-bold">Wear:</span> {data.proTips.wear}
-                        </p>
-                      </li>
-                    </ul>
-                  </div>
-                  <div className="mt-8 flex items-center gap-2 font-label-lg text-label-lg opacity-80 text-white">
-                    <span className="material-symbols-outlined">info</span>
-                    Verified by Ghana Tourism Authority
-                  </div>
-                </div>
-                <div className={`col-span-5 bg-secondary-container p-8 rounded-[32px] flex flex-col gap-6 animate-fade-up ${revealed.has('tips') ? 'is-visible' : ''}`} style={{ transitionDelay: '0.2s' }}>
-                  <h3 className="font-headline-md text-headline-md text-on-secondary-container">Etiquette</h3>
-                  <p className="text-on-secondary-container/90 font-body-md text-body-md italic">
-                    &quot;{data.etiquette.quote}&quot;
-                  </p>
-                  <div className="space-y-3">
-                    {data.etiquette.items.map((item, idx) => (
-                      <div key={idx} className="flex items-center gap-3 text-on-secondary-container font-label-lg">
-                        <span className="material-symbols-outlined">
-                          {idx === 0 ? 'do_not_disturb_on' : 'camera_enhance'}
-                        </span>
-                        {item}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              {/* Reviews */}
-              <div data-reveal="reviews" className={`flex flex-col gap-8 animate-fade-up ${revealed.has('reviews') ? 'is-visible' : ''}`} style={{ transitionDelay: '0.1s' }}>
-                <div className="flex justify-between items-end">
-                  <h2 className="font-headline-lg text-headline-lg text-primary">Traveler Voices</h2>
-                  <button className="text-primary font-label-lg text-label-lg hover:underline flex items-center gap-2">
-                    View all {data.reviewsCount}
-                    <span className="material-symbols-outlined">arrow_forward</span>
-                  </button>
-                </div>
-                <div className="grid grid-cols-2 gap-6">
-                  {data.reviews.map((rev, idx) => (
-                    <div key={idx} className={`animate-stagger-item ${revealed.has('reviews') ? 'is-visible' : ''} p-6 rounded-2xl bg-surface border border-outline-variant/30 shadow-sm flex flex-col gap-4`} style={{ transitionDelay: `${0.2 + idx * 0.15}s` }}>
-                      <div className="flex justify-between items-start">
-                        <div className="flex gap-3 items-center">
-                          <div className={`w-10 h-10 rounded-full ${rev.avatarBg} flex items-center justify-center font-bold text-on-surface-variant`}>
-                            {rev.avatarInitials}
-                          </div>
-                          <div>
-                            <p className="font-label-lg text-label-lg text-on-surface">{rev.author}</p>
-                            <p className="text-outline font-label-sm text-label-sm">{rev.role}</p>
-                          </div>
-                        </div>
-                        <div className="flex text-secondary">
-                          {[...Array(rev.rating)].map((_, i) => (
-                            <span
-                              key={i}
-                              className="material-symbols-outlined text-[18px]"
-                              style={{ fontVariationSettings: "'FILL' 1" }}
-                            >
-                              star
-                            </span>
-                          ))}
-                          {[...Array(5 - rev.rating)].map((_, i) => (
-                            <span key={i} className="material-symbols-outlined text-[18px]">
-                              star
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                      <p className="text-on-surface-variant font-body-md line-clamp-3">
-                        &quot;{rev.text}&quot;
-                      </p>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            {/* Right: Sidebar Sticky (col-span-4) */}
-            <div data-reveal="sidebar" className="col-span-4">
-              <div className={`sticky top-28 flex flex-col gap-8 animate-fade-right ${revealed.has('sidebar') ? 'is-visible' : ''}`} style={{ transitionDelay: '0.15s' }}>
-                {/* Booking Card */}
-                <div className="bg-surface-container-lowest p-8 rounded-[32px] border border-outline-variant/50 shadow-xl flex flex-col gap-6">
-                  <div className="flex justify-between items-center">
-                    <span className="font-headline-md text-headline-md text-on-surface">Book Experience</span>
-                    <div className="flex items-center gap-1 bg-primary/10 px-3 py-1 rounded-full text-primary font-label-lg">
-                      <span className="material-symbols-outlined text-[16px]">bolt</span>
-                      Instant
-                    </div>
-                  </div>
-                  <div className="space-y-4">
-                    <button
-                      onClick={handleBookNow}
-                      className="w-full bg-primary text-on-primary py-4 rounded-xl font-label-lg text-label-lg flex items-center justify-center gap-2 transition-all hover:brightness-110 active:scale-[0.98]"
-                    >
-                      <span className="material-symbols-outlined">event_available</span>
-                      Book Now
-                    </button>
-                    <button
-                      onClick={() => setIsFavorite(!isFavorite)}
-                      className={`w-full border-2 border-primary py-4 rounded-xl font-label-lg text-label-lg flex items-center justify-center gap-2 transition-all ${
-                        isFavorite ? 'bg-primary/10 text-primary font-bold' : 'text-primary hover:bg-primary/5'
-                      }`}
-                    >
-                      <span
-                        className="material-symbols-outlined"
-                        style={isFavorite ? { fontVariationSettings: "'FILL' 1" } : undefined}
-                      >
-                        favorite
-                      </span>
-                      {isFavorite ? 'Saved to Wishlist' : 'Save to Wishlist'}
-                    </button>
-                  </div>
-                  <hr className="border-outline-variant/30" />
-                  <div className="flex flex-col gap-4">
-                    <div className="flex items-start gap-4 p-4 rounded-2xl bg-secondary-container/10 border border-secondary-container/20">
-                      <span className="material-symbols-outlined text-secondary" style={{ fontVariationSettings: "'FILL' 1" }}>
-                        cloud_download
-                      </span>
-                      <div>
-                        <h4 className="font-label-lg text-label-lg text-on-surface">Offline Expert Guide</h4>
-                        <p className="text-label-sm text-on-surface-variant">Includes maps &amp; audio tours for no-signal zones.</p>
-                        <button
-                          onClick={handleDownloadOffline}
-                          disabled={downloadingOffline || downloaded}
-                          className="mt-3 text-secondary font-bold text-label-sm flex items-center gap-1 hover:underline disabled:opacity-60"
-                        >
-                          {downloadingOffline ? 'Downloading...' : downloaded ? 'Downloaded (Offline Ready)' : 'Download Now (12MB)'}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Location Card */}
-                <div className="bg-surface-container-low p-6 rounded-[32px] border border-outline-variant/30 flex flex-col gap-6">
-                  <div className="h-48 rounded-2xl overflow-hidden relative">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      className="w-full h-full object-cover"
-                      src={data.mapImage}
-                      alt="Location map thumbnail"
-                    />
-                    <div className="absolute inset-0 bg-primary/10 pointer-events-none" />
-                    <div className="absolute bottom-4 left-4 right-4 glass-card-custom p-3 rounded-xl flex justify-between items-center">
-                      <div className="flex flex-col">
-                        <span className="text-label-sm font-label-sm text-outline">Estimated Travel</span>
-                        <span className="text-label-lg font-label-lg text-primary">{data.estimatedTravel}</span>
-                      </div>
-                      <button
-                        onClick={handleShare}
-                        className="bg-primary p-2 rounded-lg text-on-primary flex items-center justify-center hover:opacity-90 transition-opacity"
-                      >
-                        <span className="material-symbols-outlined">directions_car</span>
-                      </button>
-                    </div>
-                  </div>
-                  <div className="flex flex-col gap-2">
-                    <div className="flex items-center gap-3 text-on-surface-variant font-label-lg">
-                      <span className="material-symbols-outlined text-primary">location_on</span>
-                      {data.locationText}
-                    </div>
-                    <div className="flex items-center gap-3 text-on-surface-variant font-label-lg">
-                      <span className="material-symbols-outlined text-primary">call</span>
-                      {data.phone}
-                    </div>
-                  </div>
-                  <button
-                    onClick={handleShare}
-                    className="w-full bg-surface-container-highest text-on-surface py-3 rounded-xl font-label-lg text-label-lg flex items-center justify-center gap-2 hover:bg-surface-variant transition-colors"
-                  >
-                    <span className="material-symbols-outlined text-[20px]">share</span>
-                    Share with Friends
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* Nearby Recommendations */}
-        <section data-reveal="recommendations" className="bg-surface-container-low py-section-gap">
-          <div className={`max-w-7xl mx-auto px-container-padding-desktop animate-fade-up ${revealed.has('recommendations') ? 'is-visible' : ''}`} style={{ transitionDelay: '0.1s' }}>
-            <div className="flex flex-col gap-8">
-              <div className="flex items-center gap-4">
-                <h2 className="font-headline-lg text-headline-lg text-primary">Continue Your Journey</h2>
-                <div className="h-[1px] flex-grow bg-outline-variant/50"></div>
-                <span className="font-label-lg text-label-lg text-outline">Powered by ReloM8</span>
-              </div>
-              <div className="grid grid-cols-3 gap-gutter">
-                {recommendations.map((rec, idx) => (
-                  <Link key={rec.id} href={`/attractions/${rec.id}`} className={`group cursor-pointer animate-stagger-item ${revealed.has('recommendations') ? 'is-visible' : ''}`} style={{ transitionDelay: `${0.2 + idx * 0.12}s` }}>
-                    <div className="aspect-video rounded-3xl overflow-hidden mb-4 relative">
-                      <div
-                        className="w-full h-full bg-cover bg-center transition-transform duration-700 group-hover:scale-110"
-                        style={{
-                          backgroundImage: `url('${rec.desktopHeroImage}')`,
-                        }}
-                      />
-                      <div className="absolute top-4 right-4 bg-white/90 backdrop-blur-md px-3 py-1 rounded-full text-label-sm font-label-sm text-primary">
-                        {rec.estimatedTravel.split(' from ')[0]}
-                      </div>
-                    </div>
-                    <h3 className="font-headline-md text-headline-md text-on-surface group-hover:text-primary transition-colors">
-                      {rec.name}
-                    </h3>
-                    <p className="text-on-surface-variant font-label-lg text-label-lg mt-1 italic">{rec.categories.join(' & ')}</p>
-                  </Link>
-                ))}
-              </div>
-            </div>
-          </div>
-        </section>
-      </div>
-
-      {/* ========================================== */}
-      {/* MOBILE LAYOUT (md hidden)                  */}
-      {/* ========================================== */}
-      <div className="block md:hidden">
-        {/* Sticky Bottom Action Bar */}
-        <div className="fixed bottom-0 left-0 right-0 z-[60] bg-surface/90 backdrop-blur-md px-container-padding-mobile py-4 shadow-[0px_-4px_20px_rgba(0,0,0,0.1)] flex items-center justify-between border-t border-outline-variant/20">
-          <div>
-            <p className="font-label-sm text-on-surface-variant">Starting from</p>
-            <p className="font-headline-md text-primary">{data.price === 'Free' ? 'Free' : `${data.price}.00`}</p>
-          </div>
+        <div className="absolute inset-x-0 top-0 flex items-center justify-between px-4 pt-4" style={{ paddingTop: 'calc(1rem + env(safe-area-inset-top))' }}>
           <button
-            onClick={handleBookNow}
-            className="bg-secondary-container hover:bg-secondary-fixed text-on-secondary-container px-8 py-3 rounded-xl font-label-lg font-bold shadow-sm transition-transform active:scale-95"
+            onClick={() => router.push('/attractions')}
+            aria-label="Back to attractions"
+            className="press flex h-10 w-10 items-center justify-center rounded-full bg-white/95 text-on-surface shadow-soft"
           >
-            {data.price === 'Free' ? 'Register' : 'Book Now'}
+            <span className="material-symbols-outlined text-[20px]">arrow_back</span>
           </button>
+          <div className="flex gap-2">
+            <button
+              onClick={handleShare}
+              aria-label="Share"
+              className="press flex h-10 w-10 items-center justify-center rounded-full bg-white/95 text-on-surface shadow-soft"
+            >
+              <span className="material-symbols-outlined text-[20px]">ios_share</span>
+            </button>
+            <button
+              onClick={toggleFavorite}
+              aria-pressed={isFavorite}
+              aria-label={isFavorite ? 'Remove from saved' : 'Save'}
+              className="press flex h-10 w-10 items-center justify-center rounded-full bg-white/95 text-on-surface shadow-soft"
+            >
+              {saveIcon}
+            </button>
+          </div>
         </div>
 
-        {/* Immersive Hero Section */}
-        <section className="relative h-[574px] w-full overflow-hidden">
-          <div
-            className={`absolute inset-0 bg-cover bg-center animate-hero ${isVisible ? 'is-visible' : ''}`}
-            style={{
-              backgroundImage: `url('${data.mobileHeroImage}')`,
-              transitionDelay: '0.1s'
-            }}
-          />
-          <div className="absolute inset-0 hero-gradient-custom"></div>
-          
-          {/* Top Overlay Controls */}
-          <div className="absolute top-0 left-0 right-0 px-container-padding-mobile py-6 flex justify-between items-center z-20">
-            <button
-              className="w-10 h-10 flex items-center justify-center bg-white/20 backdrop-blur-md rounded-full text-white border border-white/30 active:scale-90 transition-all"
-              onClick={() => router.push('/attractions')}
-            >
-              <span className="material-symbols-outlined">arrow_back_ios_new</span>
-            </button>
-            <div className="flex gap-2">
-              <button
-                onClick={() => setIsFavorite(!isFavorite)}
-                className={`w-10 h-10 flex items-center justify-center bg-white/20 backdrop-blur-md rounded-full border border-white/30 active:scale-90 transition-all ${
-                  isFavorite ? 'text-error' : 'text-white'
-                }`}
+        <span className="tabular absolute bottom-10 right-4 rounded-full bg-ink/70 px-2.5 py-1 text-[12px] font-medium text-white">
+          {slide + 1} / {gallery.length}
+        </span>
+      </section>
+
+      {/* ============================================================ */}
+      {/* Title + desktop mosaic                                        */}
+      {/* ============================================================ */}
+      <div className={container}>
+        <header className="relative -mt-6 rounded-t-3xl bg-background pt-6 md:mt-0 md:rounded-none md:pt-8">
+          <nav aria-label="Breadcrumb" className="hidden animate-fade-in text-[13px] text-on-surface-variant md:block">
+            <ol className="flex items-center gap-1.5">
+              <li>
+                <Link href="/attractions" className="link-underline hover:text-on-surface">
+                  Explore
+                </Link>
+              </li>
+              <li aria-hidden="true" className="text-outline-variant">
+                /
+              </li>
+              <li>{data.region}</li>
+              <li aria-hidden="true" className="text-outline-variant">
+                /
+              </li>
+              <li aria-current="page" className="text-on-surface">
+                {data.name}
+              </li>
+            </ol>
+          </nav>
+
+          <div className="flex flex-col gap-5 md:mt-6 md:flex-row md:items-end md:justify-between">
+            <div className="min-w-0">
+              <p className="eyebrow animate-fade-up text-primary">{data.categories.join(' · ')}</p>
+              <h1
+                className="mt-3 animate-fade-up font-display text-[36px] font-normal leading-[1.05] tracking-tight md:text-[56px]"
+                style={{ animationDelay: '70ms' }}
               >
-                <span
-                  className="material-symbols-outlined"
-                  style={isFavorite ? { fontVariationSettings: "'FILL' 1" } : undefined}
-                >
-                  favorite
+                {data.name}
+              </h1>
+              <div
+                className="mt-3 flex animate-fade-up flex-wrap items-center gap-x-3 gap-y-1 text-[14px] text-on-surface-variant"
+                style={{ animationDelay: '140ms' }}
+              >
+                <span className="inline-flex items-center gap-1 font-medium text-on-surface">
+                  <span className="material-symbols-outlined text-[17px] text-secondary-fixed-dim" style={{ fontVariationSettings: "'FILL' 1" }}>
+                    star
+                  </span>
+                  <span className="tabular">{data.rating.toFixed(1)}</span>
                 </span>
+                <a href="#reviews" onClick={(e) => scrollToSection(e, 'reviews')} className="link-underline">
+                  {data.reviewsCount}
+                </a>
+                <span aria-hidden="true" className="text-outline-variant">
+                  ·
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="material-symbols-outlined text-[17px]">location_on</span>
+                  {data.region}
+                </span>
+                <span aria-hidden="true" className="text-outline-variant">
+                  ·
+                </span>
+                <span className="inline-flex items-center gap-1.5 text-primary">
+                  <span className="h-1.5 w-1.5 rounded-full bg-primary" />
+                  <span className="tabular">{data.readinessPct}%</span> ready
+                </span>
+              </div>
+            </div>
+
+            <div className="hidden shrink-0 animate-fade-in gap-2 md:flex" style={{ animationDelay: '200ms' }}>
+              <button
+                onClick={handleShare}
+                className="press inline-flex items-center gap-2 rounded-full border border-outline-variant bg-surface-container-lowest px-4 py-2.5 text-[14px] font-medium transition-colors hover:border-on-surface/30"
+              >
+                <span className="material-symbols-outlined text-[20px]">ios_share</span>
+                Share
               </button>
               <button
-                className="w-10 h-10 flex items-center justify-center bg-white/20 backdrop-blur-md rounded-full text-white border border-white/30 active:scale-90 transition-all"
-                onClick={handleShare}
+                onClick={toggleFavorite}
+                aria-pressed={isFavorite}
+                className="press inline-flex items-center gap-2 rounded-full border border-outline-variant bg-surface-container-lowest px-4 py-2.5 text-[14px] font-medium transition-colors hover:border-on-surface/30"
               >
-                <span className="material-symbols-outlined">share</span>
+                {saveIcon}
+                {isFavorite ? 'Saved' : 'Save'}
               </button>
             </div>
           </div>
-          
-          {/* Hero Content Bottom */}
-          <div className={`absolute bottom-6 left-0 right-0 px-container-padding-mobile animate-fade-up ${isVisible ? 'is-visible' : ''}`} style={{ transitionDelay: '0.3s' }}>
-            <div className="flex flex-wrap gap-2 mb-3">
-              <span className="bg-primary-container text-on-primary-container px-3 py-1 rounded-full text-label-sm flex items-center gap-1">
-                <span
-                  className="material-symbols-outlined text-[14px]"
-                  style={{ fontVariationSettings: "'FILL' 1" }}
-                >
-                  star
-                </span>
-                {data.rating} ({data.reviewsCount})
-              </span>
-              <span className="bg-secondary-container/90 backdrop-blur-sm text-on-secondary-container px-3 py-1 rounded-full text-label-sm font-bold">
-                Top Rated
-              </span>
-            </div>
-            <h1 className="font-display-lg-mobile text-on-surface leading-tight text-3xl font-bold">{data.name}</h1>
-            <p className="font-body-md text-on-surface-variant flex items-center gap-1 mt-1">
-              <span className="material-symbols-outlined text-[18px]">location_on</span>
-              {data.region}, Ghana
+        </header>
+
+        <div
+          className="relative mt-8 hidden h-[440px] animate-fade-in grid-cols-4 grid-rows-2 gap-2 overflow-hidden rounded-3xl md:grid lg:h-[500px]"
+          style={{ animationDelay: '180ms', animationDuration: '0.9s' }}
+        >
+          <button
+            type="button"
+            onClick={() => setLightboxIndex(0)}
+            aria-label="Open photo 1"
+            className="img-zoom group relative col-span-2 row-span-2 bg-surface-container"
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={gallery[0].src} alt={gallery[0].alt} className="h-full w-full object-cover" />
+            <span className="absolute inset-0 bg-ink/0 transition-colors duration-500 group-hover:bg-ink/10" />
+          </button>
+          {restTiles.map((g, i) => (
+            <button
+              key={g.src + i}
+              type="button"
+              onClick={() => setLightboxIndex(i + 1)}
+              aria-label={`Open photo ${i + 2}`}
+              className={`img-zoom group relative bg-surface-container ${restTiles.length === 3 ? (i === 0 ? 'col-span-2' : '') : 'col-span-2'}`}
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={g.src} alt={g.alt} className="h-full w-full object-cover" />
+              <span className="absolute inset-0 bg-ink/0 transition-colors duration-500 group-hover:bg-ink/10" />
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={() => setLightboxIndex(0)}
+            className="press absolute bottom-4 right-4 inline-flex items-center gap-2 rounded-full bg-white px-4 py-2 text-[14px] font-medium text-on-surface shadow-card transition-colors hover:bg-surface-container-low"
+          >
+            <span className="material-symbols-outlined text-[18px]">grid_view</span>
+            Show all {gallery.length} photos
+          </button>
+        </div>
+      </div>
+
+      {/* ============================================================ */}
+      {/* Sticky section nav + content                                  */}
+      {/* ============================================================ */}
+      <div className="mt-6 md:mt-10">
+        <nav
+          aria-label="On this page"
+          className="sticky top-0 z-30 border-y border-outline-variant/70 bg-surface/95 backdrop-blur-md md:top-[64px]"
+        >
+          <div className={`${container} flex items-center justify-between gap-6`}>
+            <ul className="-mx-container-padding-mobile flex gap-6 overflow-x-auto px-container-padding-mobile hide-scrollbar md:mx-0 md:gap-8 md:px-0">
+              {SECTIONS.map((s) => {
+                const active = activeSection === s.id;
+                return (
+                  <li key={s.id} className="shrink-0">
+                    <a
+                      href={`#${s.id}`}
+                      onClick={(e) => scrollToSection(e, s.id)}
+                      aria-current={active ? 'true' : undefined}
+                      className={`relative block py-4 text-[14px] font-medium transition-colors duration-300 ${
+                        active ? 'text-on-surface' : 'text-on-surface-variant hover:text-on-surface'
+                      }`}
+                    >
+                      {s.label}
+                      <span
+                        className={`absolute inset-x-0 -bottom-px h-[2px] origin-left rounded-full bg-primary transition-transform duration-500 ease-out-expo ${
+                          active ? 'scale-x-100' : 'scale-x-0'
+                        }`}
+                      />
+                    </a>
+                  </li>
+                );
+              })}
+            </ul>
+            <p className="tabular hidden shrink-0 text-[14px] text-on-surface-variant lg:block">
+              {isFree ? (
+                <span className="font-semibold text-on-surface">Free entry</span>
+              ) : (
+                <>
+                  <span className="font-semibold text-on-surface">₵{unitPrice}</span> {data.priceUnit}
+                </>
+              )}
             </p>
           </div>
-        </section>
+        </nav>
 
-        {/* Main Content & Bottom Margin for Floating Action Bar */}
-        <main className="px-container-padding-mobile pb-32 -mt-4 relative z-10">
-          {/* Quick Stats Bento Row */}
-          <div data-reveal="mobileStats" className={`grid grid-cols-2 gap-3 mb-8 animate-fade-up ${revealed.has('mobileStats') ? 'is-visible' : ''}`} style={{ transitionDelay: '0.1s' }}>
-            <div className="bg-surface-container-low p-4 rounded-2xl border border-outline-variant/30">
-              <div className="flex items-center gap-2 mb-2">
-                <span className="material-symbols-outlined text-primary">verified</span>
-                <span className="font-label-lg text-on-surface">Readiness</span>
+        <div className={`${container} grid gap-x-16 lg:grid-cols-[minmax(0,1fr)_380px]`}>
+          <div className="min-w-0">
+            {/* Overview ------------------------------------------------ */}
+            <Reveal as="section" id="overview" className="scroll-mt-20 border-b border-outline-variant/60 py-10 md:scroll-mt-36 md:py-14">
+              <p className="eyebrow text-primary">Overview</p>
+              <h2 className="mt-4 font-display text-[28px] font-normal leading-tight tracking-tight md:text-[36px]">{data.descriptionTitle}</h2>
+              <div className="mt-6 space-y-5 text-[16px] leading-[1.75] text-on-surface-variant md:text-[17px]">
+                {data.paragraphs.map((para, idx) => (
+                  <p
+                    key={idx}
+                    className={
+                      idx === 0
+                        ? 'first-letter:float-left first-letter:mr-2.5 first-letter:mt-1.5 first-letter:font-display first-letter:text-[60px] first-letter:leading-[0.8] first-letter:text-primary'
+                        : ''
+                    }
+                  >
+                    {para}
+                  </p>
+                ))}
               </div>
-              <div className="flex items-baseline gap-1">
-                <span className="text-3xl font-bold text-primary">{data.readinessPct}</span>
-                <span className="text-on-surface-variant font-label-sm">/100</span>
-              </div>
-              <p className="text-label-sm text-on-surface-variant mt-1">Ready for visitors today</p>
-            </div>
-            
-            <div className="bg-surface-container-low p-4 rounded-2xl border border-outline-variant/30 flex flex-col justify-between">
-              <div className="flex -space-x-2">
-                <div className="w-8 h-8 rounded-full border-2 border-surface overflow-hidden bg-primary-fixed">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    className="w-full h-full object-cover"
-                    src="https://lh3.googleusercontent.com/aida-public/AB6AXuCfrmUxozhCfkDvByI9bIBYsl8Dyj6E110SARSC2I1A69JurIL89x8GX3oQd1bphWKFEWKBuPuBRUjCaTr-D2FjKEdHzTXakvST-2meyYI4fTi7Tyt7Dd1LuP_-ulXmsPhEBOHZPTYGP225p-CHWQcMav_pTXDYRDvQctZJysLGPYJqeBkpSHEssK3_YwAs83NxJSxeb2PNlp7haeAthQSeQfcN9nWupMeO7leeP0m6FDD_BVY7z36WzcH0uu34NATGMPk8x2Nd7vwT"
-                    alt="Guide"
-                  />
-                </div>
-                <div className="w-8 h-8 rounded-full border-2 border-surface overflow-hidden bg-secondary-fixed">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    className="w-full h-full object-cover"
-                    src="https://lh3.googleusercontent.com/aida-public/AB6AXuDxBlF6ZVtb-mKB1IfrGGTLuJcN5NRZASkydMHaF8HYHcp10R2_ram0m6URTxUsucPfu8gRs3HOxxAY7wADIziN3KQOORag7ypZO3tcLP7C5fDGhkr-3fkvP5TnSuivo5S47Hn1GrTGLHSNP68a355Xl728i_bPhbKs8kZ84rFVx9GvDvFjDYZFv3kbUtLQTp2dGXCTmE72kyUqbcPHCPcu-Vfyw6e4qcdozyZS5RNAszWNQKCoC7sP5uPwOxtnuOPsaxHDPrfD0Y9P"
-                    alt="Traveler avatar"
-                  />
-                </div>
-                <div className="w-8 h-8 rounded-full border-2 border-surface bg-surface-variant flex items-center justify-center text-[10px] font-bold">+8</div>
-              </div>
-              <p className="text-label-sm text-on-surface-variant font-semibold mt-2">Active tours right now</p>
-            </div>
-          </div>
 
-          {/* Features Bar */}
-          <div data-reveal="mobileFeatures" className={`flex justify-between items-center py-4 px-2 mb-8 bg-surface border-y border-outline-variant/20 overflow-x-auto hide-scrollbar gap-6 animate-fade-up ${revealed.has('mobileFeatures') ? 'is-visible' : ''}`} style={{ transitionDelay: '0.15s' }}>
-            <div className="flex flex-col items-center gap-1 shrink-0">
-              <span className="material-symbols-outlined text-primary p-2 bg-primary-fixed/30 rounded-full">download_for_offline</span>
-              <span className="text-[10px] font-bold text-on-surface-variant">Offline Guide</span>
-            </div>
-            {data.momoSupported && (
-              <div className="flex flex-col items-center gap-1 shrink-0">
-                <span className="material-symbols-outlined text-primary p-2 bg-primary-fixed/30 rounded-full">account_balance_wallet</span>
-                <span className="text-[10px] font-bold text-on-surface-variant">MoMo Supported</span>
-              </div>
-            )}
-            {data.lowSignal && (
-              <div className="flex flex-col items-center gap-1 shrink-0">
-                <span className="material-symbols-outlined text-primary p-2 bg-primary-fixed/30 rounded-full">wifi_off</span>
-                <span className="text-[10px] font-bold text-on-surface-variant">Low Signal Area</span>
-              </div>
-            )}
-            {data.familyFriendly && (
-              <div className="flex flex-col items-center gap-1 shrink-0">
-                <span className="material-symbols-outlined text-primary p-2 bg-primary-fixed/30 rounded-full">stroller</span>
-                <span className="text-[10px] font-bold text-on-surface-variant">Family Friendly</span>
-              </div>
-            )}
-          </div>
-
-          {/* Expandable Details */}
-          <div data-reveal="mobileDetails" className={`space-y-4 mb-10 animate-fade-up ${revealed.has('mobileDetails') ? 'is-visible' : ''}`} style={{ transitionDelay: '0.2s' }}>
-            {/* Description */}
-            <details className="group bg-white rounded-2xl border border-outline-variant/30 overflow-hidden" open>
-              <summary className="flex justify-between items-center p-5 cursor-pointer list-none">
-                <h3 className="font-headline-md text-on-surface text-lg font-bold">Description</h3>
-                <span className="material-symbols-outlined group-open:rotate-180 transition-transform">expand_more</span>
-              </summary>
-              <div className="px-5 pb-5 text-on-surface-variant leading-relaxed text-sm">
-                {data.paragraphs.join(' ')}
-              </div>
-            </details>
-            
-            {/* Local Food Guide */}
-            <details className="group bg-white rounded-2xl border border-outline-variant/30 overflow-hidden">
-              <summary className="flex justify-between items-center p-5 cursor-pointer list-none">
-                <h3 className="font-headline-md text-on-surface text-lg font-bold">Local Food Guide</h3>
-                <span className="material-symbols-outlined group-open:rotate-180 transition-transform">expand_more</span>
-              </summary>
-              <div className="px-5 pb-5">
-                <div className="flex gap-4 p-3 bg-surface-container-low rounded-xl mb-3">
-                  <div className="w-16 h-16 rounded-lg bg-gray-200 overflow-hidden shrink-0">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      className="w-full h-full object-cover"
-                      src="https://lh3.googleusercontent.com/aida-public/AB6AXuDzqfoUKB-JluYhQRkpZF78-0zcXj7KCpby5g10mX5au4llfw_IL2GNeZmz4C-7mvScYGHObIaY0xMbB8CiieG_ruA8m37MtvE8TjdJnnm1-O0lIFz_oJWurAX3vgwmfCC5lUmchKQVMj-IZtn5SjjQ8efR5Yz7fMEZIJyua5qLCQJt5j9K5Bx4O-_r7DlIV7KmCI4WBxxjbhp_PsFvsz-0r9SsOf5xhA87rSZ5aiav1u7waJAtbwwxppGOe1uq3N4Zkl2GVwBKwtX3"
-                      alt="Local Food"
-                    />
+              <dl className="mt-10 grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-outline-variant/70 bg-outline-variant/70 sm:grid-cols-4">
+                {[
+                  { label: 'Entry', value: isFree ? 'Free' : `₵${unitPrice}`, sub: isFree ? 'no ticket needed' : data.priceUnit.replace('/', 'per') },
+                  { label: 'Readiness', value: `${data.readinessPct}%`, sub: data.readinessText },
+                  { label: 'From Accra', value: data.estimatedTravel.replace(' from Accra', ''), sub: 'by road' },
+                  { label: 'Rating', value: data.rating.toFixed(1), sub: data.reviewsCount.toLowerCase() },
+                ].map((f) => (
+                  <div key={f.label} className="bg-surface-container-lowest px-4 py-4">
+                    <dt className="text-[11px] font-semibold uppercase tracking-[0.14em] text-on-surface-variant">{f.label}</dt>
+                    <dd className="mt-1.5">
+                      <span className="tabular block font-display text-[24px] leading-none tracking-tight text-on-surface">{f.value}</span>
+                      <span className="mt-1 block text-[12px] text-on-surface-variant">{f.sub}</span>
+                    </dd>
                   </div>
-                  <div>
-                    <p className="font-bold text-on-surface text-sm">Local Cuisine</p>
-                    <p className="text-xs text-on-surface-variant">{data.proTips.eat}</p>
-                  </div>
-                </div>
-              </div>
-            </details>
-            
-            {/* Culture Tips */}
-            <details className="group bg-white rounded-2xl border border-outline-variant/30 overflow-hidden">
-              <summary className="flex justify-between items-center p-5 cursor-pointer list-none">
-                <h3 className="font-headline-md text-on-surface text-lg font-bold">Culture Tips</h3>
-                <span className="material-symbols-outlined group-open:rotate-180 transition-transform">expand_more</span>
-              </summary>
-              <div className="px-5 pb-5 space-y-3 text-sm">
-                <div className="flex items-start gap-3">
-                  <span className="material-symbols-outlined text-secondary">info</span>
-                  <p className="text-on-surface-variant">Always greet the guides and locals with respect and seek guidance where appropriate.</p>
-                </div>
-                <div className="flex items-start gap-3">
-                  <span className="material-symbols-outlined text-secondary">front_hand</span>
-                  <p className="text-on-surface-variant">Follow local traditions and show appreciation for the heritage and natural sites.</p>
-                </div>
-              </div>
-            </details>
-          </div>
+                ))}
+              </dl>
 
-          {/* Map Section */}
-          <section data-reveal="mobileMap" className={`mb-10 animate-fade-up ${revealed.has('mobileMap') ? 'is-visible' : ''}`} style={{ transitionDelay: '0.1s' }}>
-            <h3 className="font-headline-md text-on-surface mb-4 text-lg font-bold">Location</h3>
-            <div className="relative w-full h-48 rounded-2xl overflow-hidden border border-outline-variant/30">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                className="w-full h-full object-cover"
-                src={data.mapImage}
-                alt="Map"
-              />
-              <div className="absolute inset-0 bg-black/10"></div>
-              <div className="absolute bottom-4 left-1/2 -translate-x-1/2">
-                <button
-                  className="bg-primary text-white px-6 py-2 rounded-full font-label-lg flex items-center gap-2 shadow-lg active:scale-95 transition-all text-sm font-semibold"
-                  onClick={handleShare}
-                >
-                  <span className="material-symbols-outlined text-sm">directions</span>
-                  Navigate
-                </button>
-              </div>
-            </div>
-          </section>
+              <ul className="mt-6 flex flex-wrap gap-x-6 gap-y-3 text-[14px] text-on-surface">
+                {features.map((f) => (
+                  <li key={f.label} className="inline-flex items-center gap-2">
+                    <span className="material-symbols-outlined text-[20px] text-primary">{f.icon}</span>
+                    {f.label}
+                  </li>
+                ))}
+              </ul>
+            </Reveal>
 
-          {/* Verified Reviews */}
-          <section data-reveal="mobileReviews" className={`mb-10 animate-fade-up ${revealed.has('mobileReviews') ? 'is-visible' : ''}`} style={{ transitionDelay: '0.1s' }}>
-            <div className="flex justify-between items-end mb-4">
-              <h3 className="font-headline-md text-on-surface text-lg font-bold">Verified Reviews</h3>
-              <a className="text-primary font-label-sm hover:underline" href="#">See all</a>
-            </div>
-            <div className="flex gap-4 overflow-x-auto hide-scrollbar pb-4 -mx-container-padding-mobile px-container-padding-mobile">
-              {data.reviews.map((rev, idx) => (
-                <div key={idx} className={`animate-stagger-item ${revealed.has('mobileReviews') ? 'is-visible' : ''} min-w-[280px] bg-white p-5 rounded-2xl border border-outline-variant/30 shadow-sm`} style={{ transitionDelay: `${0.15 + idx * 0.12}s` }}>
-                  <div className="flex items-center gap-3 mb-3">
-                    <div className={`w-10 h-10 rounded-full ${rev.avatarBg} flex items-center justify-center font-bold text-primary`}>
-                      {rev.avatarInitials}
-                    </div>
-                    <div>
-                      <p className="font-bold text-sm">{rev.author}</p>
-                      <div className="flex text-secondary-container scale-75 origin-left">
-                        {[...Array(rev.rating)].map((_, i) => (
-                          <span
-                            key={i}
-                            className="material-symbols-outlined"
-                            style={{ fontVariationSettings: "'FILL' 1" }}
-                          >
-                            star
-                          </span>
-                        ))}
+            {/* Highlights ---------------------------------------------- */}
+            <Reveal as="section" id="highlights" className="scroll-mt-20 border-b border-outline-variant/60 py-10 md:scroll-mt-36 md:py-14">
+              <p className="eyebrow text-primary">Highlights</p>
+              <h2 className="mt-4 font-display text-[28px] font-normal leading-tight tracking-tight md:text-[36px]">What you&apos;ll remember</h2>
+              <ol className="mt-8">
+                {data.highlights.map((h, i) => (
+                  <li key={i} className="grid grid-cols-[3.25rem_1fr] gap-4 border-t border-outline-variant/60 py-5 first:border-t-0 first:pt-0">
+                    <span className="tabular font-display text-[30px] leading-none text-sunset">{String(i + 1).padStart(2, '0')}</span>
+                    <p className="pt-1 text-[16px] leading-relaxed text-on-surface md:text-[17px]">{h}</p>
+                  </li>
+                ))}
+              </ol>
+            </Reveal>
+
+            {/* What to know -------------------------------------------- */}
+            <Reveal as="section" id="know" className="scroll-mt-20 border-b border-outline-variant/60 py-10 md:scroll-mt-36 md:py-14">
+              <p className="eyebrow text-ocean">What to know</p>
+              <h2 className="mt-4 font-display text-[28px] font-normal leading-tight tracking-tight md:text-[36px]">Before you go</h2>
+
+              <div className="mt-8 grid gap-8 md:grid-cols-2 md:gap-10">
+                <div>
+                  <h3 className="text-[15px] font-semibold">From our local guides</h3>
+                  <dl className="mt-5 space-y-5">
+                    {[
+                      { icon: 'restaurant', term: 'Eat', text: data.proTips.eat, iconCls: 'text-sunset' },
+                      { icon: 'checkroom', term: 'Wear', text: data.proTips.wear, iconCls: 'text-brown' },
+                      ...(data.lowSignal
+                        ? [{ icon: 'signal_cellular_off', term: 'Signal', text: 'Coverage drops out on site. Save the offline guide while you still have data.', iconCls: 'text-ocean' }]
+                        : []),
+                      ...(data.momoSupported
+                        ? [{ icon: 'account_balance_wallet', term: 'Pay', text: 'Mobile money is accepted at the gate — carry a little cash for vendors.', iconCls: 'text-gold-deep' }]
+                        : []),
+                    ].map((tip) => (
+                      <div key={tip.term} className="grid grid-cols-[2rem_1fr] gap-3">
+                        <span className={`material-symbols-outlined text-[22px] ${tip.iconCls}`}>{tip.icon}</span>
+                        <div>
+                          <dt className="text-[14px] font-semibold text-ink">{tip.term}</dt>
+                          <dd className="mt-0.5 text-[15px] leading-relaxed text-on-surface-variant">{tip.text}</dd>
+                        </div>
                       </div>
-                    </div>
-                  </div>
-                  <p className="text-on-surface-variant text-sm italic">
-                    &quot;{rev.text}&quot;
+                    ))}
+                  </dl>
+                  <p className="mt-6 inline-flex items-center gap-1.5 text-[12px] text-on-surface-variant">
+                    <span className="material-symbols-outlined text-[16px] text-primary" style={{ fontVariationSettings: "'FILL' 1" }}>
+                      verified
+                    </span>
+                    Verified by Ghana Tourism Authority
                   </p>
                 </div>
-              ))}
-            </div>
-          </section>
 
-          {/* Nearby Attractions */}
-          <section data-reveal="mobileRecommendations" className={`mb-10 animate-fade-up ${revealed.has('mobileRecommendations') ? 'is-visible' : ''}`} style={{ transitionDelay: '0.1s' }}>
-            <h3 className="font-headline-md text-on-surface mb-4 text-lg font-bold">You Might Also Like</h3>
-            <div className="flex gap-4 overflow-x-auto hide-scrollbar pb-4 -mx-container-padding-mobile px-container-padding-mobile">
-              {recommendations.map((rec, idx) => (
-                <Link key={rec.id} href={`/attractions/${rec.id}`} className={`animate-stagger-item ${revealed.has('mobileRecommendations') ? 'is-visible' : ''} min-w-[180px] group cursor-pointer block shrink-0`} style={{ transitionDelay: `${0.15 + idx * 0.1}s` }}>
-                  <div className="h-32 rounded-2xl bg-gray-200 overflow-hidden mb-2 relative">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform"
-                      src={rec.desktopHeroImage}
-                      alt={rec.name}
-                    />
+                <figure className="grain rounded-2xl border border-brown/15 bg-sand p-6 md:p-7">
+                  <p className="eyebrow text-brown">Etiquette</p>
+                  <blockquote className="mt-4 font-display text-[24px] italic leading-snug tracking-tight text-ink">
+                    “{data.etiquette.quote}”
+                  </blockquote>
+                  <ul className="mt-6 space-y-3 border-t border-brown/15 pt-5 text-[14px] leading-relaxed text-on-surface">
+                    {[
+                      ...data.etiquette.items,
+                      'Greet guides and elders before asking questions — a simple “Good morning” goes a long way.',
+                    ].map((item, idx) => (
+                      <li key={idx} className="flex gap-3">
+                        <span className="mt-[9px] h-1.5 w-1.5 shrink-0 rounded-full bg-sunset" />
+                        {item}
+                      </li>
+                    ))}
+                  </ul>
+                </figure>
+              </div>
+
+              <OfflineGuideCard
+                className="mt-8 lg:hidden"
+                status={offline.status}
+                progress={offline.progress}
+                onDownload={offline.start}
+                sizeMB={OFFLINE_SIZE_MB}
+                lowSignal={data.lowSignal}
+              />
+            </Reveal>
+
+            {/* Location ------------------------------------------------ */}
+            <Reveal as="section" id="location" className="scroll-mt-20 border-b border-outline-variant/60 py-10 md:scroll-mt-36 md:py-14">
+              <p className="eyebrow text-primary">Location</p>
+              <h2 className="mt-4 font-display text-[28px] font-normal leading-tight tracking-tight md:text-[36px]">Getting there</h2>
+
+              <div className="img-zoom relative mt-8 aspect-[16/11] overflow-hidden rounded-3xl border border-outline-variant/70 bg-surface-container sm:aspect-[16/9]">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={data.mapImage} alt={`Map of the area around ${data.name}`} loading="lazy" className="h-full w-full object-cover" />
+                <span className="absolute left-1/2 top-1/2 flex h-5 w-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center">
+                  <span className="h-4 w-4 animate-pulse-ring rounded-full border-[3px] border-white bg-clay shadow-soft" />
+                </span>
+                <div className="absolute bottom-3 left-3 rounded-2xl bg-white px-4 py-3 shadow-card md:bottom-4 md:left-4">
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-on-surface-variant">Estimated travel</p>
+                  <p className="mt-0.5 text-[15px] font-semibold text-on-surface">{data.estimatedTravel}</p>
+                </div>
+              </div>
+
+              <div className="mt-6 flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
+                <address className="space-y-2 text-[15px] not-italic text-on-surface">
+                  <p className="flex items-start gap-2.5">
+                    <span className="material-symbols-outlined text-[20px] text-primary">location_on</span>
+                    {data.locationText}
+                  </p>
+                  <p className="flex items-center gap-2.5">
+                    <span className="material-symbols-outlined text-[20px] text-primary">call</span>
+                    <a href={`tel:${data.phone.replace(/\s/g, '')}`} className="link-underline tabular">
+                      {data.phone}
+                    </a>
+                  </p>
+                </address>
+                <div className="flex shrink-0 gap-2">
+                  <a
+                    href={directionsHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="press group inline-flex items-center gap-2 rounded-full bg-ink px-5 py-2.5 text-[14px] font-medium text-white transition-colors hover:bg-primary"
+                  >
+                    <span className="material-symbols-outlined text-[18px]">directions</span>
+                    Directions
+                  </a>
+                  <button
+                    onClick={handleShare}
+                    className="press inline-flex items-center gap-2 rounded-full border border-outline-variant bg-surface-container-lowest px-4 py-2.5 text-[14px] font-medium transition-colors hover:border-on-surface/30"
+                  >
+                    <span className="material-symbols-outlined text-[18px]">share</span>
+                    Share
+                  </button>
+                </div>
+              </div>
+            </Reveal>
+
+            {/* Reviews ------------------------------------------------- */}
+            <Reveal as="section" id="reviews" className="scroll-mt-20 py-10 md:scroll-mt-36 md:py-14">
+              <p className="eyebrow text-primary">Reviews</p>
+              <h2 className="mt-4 font-display text-[28px] font-normal leading-tight tracking-tight md:text-[36px]">Traveller voices</h2>
+
+              <div className="mt-8 grid gap-8 md:grid-cols-[180px_minmax(0,1fr)]">
+                <div className="flex items-end gap-4 md:block">
+                  <p className="tabular font-display text-[64px] leading-none tracking-tight">{data.rating.toFixed(1)}</p>
+                  <div className="pb-1 md:mt-3 md:pb-0">
+                    <Stars rating={data.rating} />
+                    <p className="mt-1 text-[13px] text-on-surface-variant">{data.reviewsCount}</p>
                   </div>
-                  <p className="font-bold text-on-surface text-sm truncate">{rec.name}</p>
-                  <p className="text-xs text-on-surface-variant">{rec.estimatedTravel.split(' from ')[0]} away</p>
-                </Link>
-              ))}
+                </div>
+
+                <ul className="grid gap-4 sm:grid-cols-2">
+                  {data.reviews.map((rev, idx) => (
+                    <li key={idx}>
+                      <figure className="flex h-full flex-col rounded-2xl border border-outline-variant/70 bg-surface-container-lowest p-5">
+                        <Stars rating={rev.rating} className="text-[15px]" />
+                        <blockquote className="mt-3 flex-1 text-[15px] leading-relaxed text-on-surface">“{rev.text}”</blockquote>
+                        <figcaption className="mt-5 flex items-center gap-3 border-t border-outline-variant/60 pt-4">
+                          <span
+                            className={`flex h-9 w-9 items-center justify-center rounded-full ${rev.avatarBg} text-[12px] font-semibold text-on-surface`}
+                          >
+                            {rev.avatarInitials}
+                          </span>
+                          <span>
+                            <span className="block text-[14px] font-semibold">{rev.author}</span>
+                            <span className="block text-[12px] text-on-surface-variant">{rev.role}</span>
+                          </span>
+                        </figcaption>
+                      </figure>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <button className="press group mt-8 inline-flex items-center gap-2 rounded-full border border-outline-variant bg-surface-container-lowest px-5 py-2.5 text-[14px] font-medium transition-colors hover:border-on-surface/30 md:ml-[212px]">
+                Read all {data.reviewsCount.toLowerCase()}
+                <span className="material-symbols-outlined text-[18px] transition-transform duration-300 group-hover:translate-x-0.5">arrow_forward</span>
+              </button>
+            </Reveal>
+          </div>
+
+          {/* Sticky booking card (desktop) ------------------------------ */}
+          <aside className="hidden pt-10 lg:block md:pt-14" aria-label="Booking">
+            <div className="sticky top-[148px] space-y-4 pb-10">
+              <div className="animate-fade-up overflow-hidden rounded-3xl border border-outline-variant/75 bg-surface-container-lowest shadow-card" style={{ animationDelay: '240ms' }}>
+                <div className="kente-rule h-[3px]" aria-hidden="true" />
+                <div className="p-6">
+                <div className="flex items-start justify-between gap-4">
+                  <div>
+                    {isFree ? (
+                      <p className="font-display text-[30px] leading-none tracking-tight">Free entry</p>
+                    ) : (
+                      <p>
+                        <span className="tabular font-display text-[32px] leading-none tracking-tight">₵{unitPrice}</span>{' '}
+                        <span className="text-[14px] text-on-surface-variant">{data.priceUnit}</span>
+                      </p>
+                    )}
+                    <p className="mt-2 inline-flex items-center gap-1 text-[13px] text-on-surface-variant">
+                      <span className="material-symbols-outlined text-[15px] text-sunset" style={{ fontVariationSettings: "'FILL' 1" }}>
+                        star
+                      </span>
+                      <span className="tabular font-medium text-on-surface">{data.rating.toFixed(1)}</span> · {data.reviewsCount}
+                    </p>
+                  </div>
+                  <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2.5 py-1 text-[12px] font-semibold text-primary">
+                    <span className="material-symbols-outlined text-[15px] text-sunset">bolt</span>
+                    Instant
+                  </span>
+                </div>
+
+                <div className="mt-6">
+                  <BookingFields booking={booking} dateInputRef={dateInputRef} idPrefix="desk" />
+                </div>
+
+                <button
+                  onClick={handleBookNow}
+                  className="press group mt-5 inline-flex w-full items-center justify-center gap-2 rounded-full bg-primary py-3.5 text-[15px] font-medium text-on-primary shadow-soft transition-all hover:bg-primary-container hover:shadow-lift"
+                >
+                  {isFree ? 'Register your visit' : date ? 'Reserve' : 'Check availability'}
+                  <span className="material-symbols-outlined text-[18px] text-gold transition-transform duration-300 group-hover:translate-x-0.5">
+                    arrow_forward
+                  </span>
+                </button>
+                <p className="mt-3 text-center text-[12px] text-on-surface-variant">
+                  You won&apos;t be charged yet{data.momoSupported ? ' · MoMo or card' : ''}
+                </p>
+
+                <div className="mt-5 border-t border-outline-variant/70 pt-5">
+                  <PriceBreakdown unitPrice={unitPrice} guests={guests} priceUnit={data.priceUnit} />
+                </div>
+
+                <button
+                  onClick={toggleFavorite}
+                  aria-pressed={isFavorite}
+                  className="press mt-5 inline-flex w-full items-center justify-center gap-2 rounded-full border border-outline-variant bg-surface-container-lowest py-3 text-[14px] font-medium transition-colors hover:border-sunset/50"
+                >
+                  {saveIcon}
+                  {isFavorite ? 'Saved to your trip list' : 'Save to trip list'}
+                </button>
+
+                <div className="mt-5 flex items-center gap-3 text-[13px] text-on-surface-variant">
+                  <div className="flex -space-x-2">
+                    {TRAVELLER_AVATARS.map((src) => (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img key={src} src={src} alt="" className="h-7 w-7 rounded-full border-2 border-white object-cover" />
+                    ))}
+                    <span className="tabular flex h-7 w-7 items-center justify-center rounded-full border-2 border-white bg-surface-container text-[10px] font-semibold text-on-surface">
+                      +8
+                    </span>
+                  </div>
+                  Travellers on tours here right now
+                </div>
+                </div>
+              </div>
+
+              <OfflineGuideCard
+                status={offline.status}
+                progress={offline.progress}
+                onDownload={offline.start}
+                sizeMB={OFFLINE_SIZE_MB}
+                lowSignal={data.lowSignal}
+              />
             </div>
-          </section>
-        </main>
+          </aside>
+        </div>
+      </div>
+
+      {/* ============================================================ */}
+      {/* Continue your journey                                         */}
+      {/* ============================================================ */}
+      <section className="border-t border-outline-variant/60 bg-surface-container-low py-14 md:py-20">
+        <Reveal className={container}>
+          <div className="flex items-end justify-between gap-6">
+            <div>
+              <p className="eyebrow text-primary">Continue your journey</p>
+              <h2 className="mt-4 font-display text-[28px] font-normal leading-tight tracking-tight md:text-[36px]">Pair it with</h2>
+            </div>
+            <span className="hidden text-[12px] text-on-surface-variant sm:block">Powered by ReloM8</span>
+          </div>
+
+          <ul className="-mx-container-padding-mobile mt-8 flex snap-x snap-mandatory gap-5 overflow-x-auto px-container-padding-mobile pb-2 hide-scrollbar md:mx-0 md:grid md:grid-cols-3 md:gap-6 md:overflow-visible md:px-0">
+            {recommendations.map((rec) => {
+              const recPrice = parsePrice(rec.price);
+              return (
+                <li key={rec.id} className="w-[78%] shrink-0 snap-start sm:w-[45%] md:w-auto">
+                  <Link href={`/attractions/${rec.id}`} className="group block">
+                    <div className="img-zoom relative aspect-[4/3] overflow-hidden rounded-2xl bg-surface-container">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={rec.desktopHeroImage} alt={rec.name} loading="lazy" className="h-full w-full object-cover" />
+                      <span className="absolute left-3 top-3 rounded-full bg-white/95 px-2.5 py-1 text-[12px] font-medium text-on-surface">
+                        {rec.estimatedTravel.split(' from ')[0]} from Accra
+                      </span>
+                    </div>
+                    <div className="mt-4 flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <h3 className="font-display text-[21px] leading-tight tracking-tight transition-colors duration-300 group-hover:text-primary">
+                          {rec.name}
+                        </h3>
+                        <p className="mt-1 text-[13px] text-on-surface-variant">
+                          {rec.region} · {rec.categories.join(', ')}
+                        </p>
+                      </div>
+                      <p className="tabular shrink-0 pt-1 text-[14px] font-semibold">{recPrice === 0 ? 'Free' : `₵${recPrice}`}</p>
+                    </div>
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        </Reveal>
+      </section>
+
+      {/* ============================================================ */}
+      {/* Mobile booking bar (replaces the floating bottom nav here)     */}
+      {/* ============================================================ */}
+      <div
+        className="fixed inset-x-0 bottom-0 z-[60] animate-fade-up border-t border-outline-variant/70 bg-surface/95 shadow-[0_-12px_32px_-20px_rgba(18,32,25,0.35)] backdrop-blur-xl lg:hidden"
+        style={{ paddingBottom: 'env(safe-area-inset-bottom)', animationDelay: '400ms' }}
+      >
+        <div className={`${container} flex items-center justify-between gap-4 py-3`}>
+          <button type="button" onClick={() => setSheetOpen(true)} className="min-w-0 text-left">
+            <p className="text-on-surface">
+              {isFree ? (
+                <span className="text-[17px] font-semibold">Free entry</span>
+              ) : date ? (
+                <>
+                  <span className="tabular text-[17px] font-semibold">₵{total}</span>{' '}
+                  <span className="text-[13px] text-on-surface-variant">total</span>
+                </>
+              ) : (
+                <>
+                  <span className="tabular text-[17px] font-semibold">₵{unitPrice}</span>{' '}
+                  <span className="text-[13px] text-on-surface-variant">{data.priceUnit}</span>
+                </>
+              )}
+            </p>
+            <p className="truncate text-[13px] text-on-surface-variant underline decoration-outline-variant decoration-dotted underline-offset-4">
+              {date ? `${formatDate(date)} · ${guests} ${guests === 1 ? 'guest' : 'guests'}` : 'Choose a date'}
+            </p>
+          </button>
+          <button
+            onClick={date ? handleBookNow : () => setSheetOpen(true)}
+            className="press shrink-0 rounded-full bg-primary px-6 py-3 text-[15px] font-medium text-on-primary transition-colors hover:bg-primary-container"
+          >
+            {date ? (isFree ? 'Register' : 'Reserve') : 'Check dates'}
+          </button>
+        </div>
+      </div>
+
+      {/* Mobile booking sheet */}
+      <div className={`fixed inset-0 z-[70] lg:hidden ${sheetOpen ? 'pointer-events-auto' : 'pointer-events-none'}`} aria-hidden={!sheetOpen}>
+        <div
+          onClick={() => setSheetOpen(false)}
+          className={`absolute inset-0 bg-ink/40 transition-opacity duration-500 ${sheetOpen ? 'opacity-100' : 'opacity-0'}`}
+        />
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="sheet-title"
+          className={`absolute inset-x-0 bottom-0 max-h-[90vh] overflow-y-auto rounded-t-3xl bg-surface shadow-lift transition-all duration-500 ease-out-expo ${
+            sheetOpen ? 'visible translate-y-0' : 'invisible translate-y-full'
+          }`}
+        >
+          <div className="mx-auto mt-2.5 h-1 w-10 rounded-full bg-outline-variant" aria-hidden="true" />
+          <div className="flex items-center justify-between px-6 pb-2 pt-4">
+            <div>
+              <h2 id="sheet-title" className="font-display text-[22px] tracking-tight">
+                Plan your visit
+              </h2>
+              <p className="text-[13px] text-on-surface-variant">{data.name}</p>
+            </div>
+            <button
+              onClick={() => setSheetOpen(false)}
+              aria-label="Close"
+              className="press flex h-9 w-9 items-center justify-center rounded-full transition-colors hover:bg-surface-container"
+            >
+              <span className="material-symbols-outlined">close</span>
+            </button>
+          </div>
+          <div className="space-y-5 px-6 pb-6 pt-3" style={{ paddingBottom: 'calc(1.5rem + env(safe-area-inset-bottom))' }}>
+            <BookingFields booking={booking} idPrefix="sheet" />
+            <div className="border-t border-outline-variant/70 pt-5">
+              <PriceBreakdown unitPrice={unitPrice} guests={guests} priceUnit={data.priceUnit} />
+            </div>
+            <button
+              onClick={handleBookNow}
+              className="press inline-flex w-full items-center justify-center gap-2 rounded-full bg-primary py-3.5 text-[15px] font-medium text-on-primary transition-colors hover:bg-primary-container"
+            >
+              {isFree ? 'Register your visit' : 'Reserve'}
+            </button>
+            <p className="text-center text-[12px] text-on-surface-variant">
+              You won&apos;t be charged yet{data.momoSupported ? ' · MoMo or card' : ''}
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {lightboxIndex !== null && (
+        <Lightbox items={gallery} index={lightboxIndex} onIndex={setLightboxIndex} onClose={() => setLightboxIndex(null)} />
+      )}
+
+      {/* Toast */}
+      <div className="pointer-events-none fixed inset-x-0 bottom-28 z-[65] flex justify-center px-4 lg:bottom-8" aria-live="polite">
+        {toast && (
+          <div key={toast.id} className="inline-flex animate-fade-up items-center gap-2.5 rounded-full bg-ink px-4 py-2.5 text-[14px] text-white shadow-lift">
+            <span className="material-symbols-outlined text-[18px] text-secondary-container">check_circle</span>
+            {toast.text}
+          </div>
+        )}
       </div>
     </div>
   );

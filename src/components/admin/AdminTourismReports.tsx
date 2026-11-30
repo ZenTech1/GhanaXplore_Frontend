@@ -1,8 +1,30 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { PageHeading, PortalShell } from '@/components/portal/PortalShell';
+import { CountUp } from '@/components/ui/CountUp';
+import { Reveal } from '@/components/ui/Reveal';
+import { AnalyticsBarList } from './charts/AnalyticsBarList';
+import {
+  AnalyticsDelta,
+  AnalyticsIcon as Icon,
+  AnalyticsPanel,
+  AnalyticsPill,
+  AnalyticsSegmented,
+  AnalyticsSwitch,
+  AnalyticsToastViewport,
+  analyticsButton,
+  analyticsInputClass,
+  useAnalyticsToasts,
+} from './shared/AnalyticsUi';
+import { ANALYTICS_REGIONS, ANALYTICS_TOTAL_RECEIPTS, ANALYTICS_TOTAL_VISITORS } from './shared/AnalyticsRegions';
+
+/* ------------------------------------------------------------------ */
+/*  Types & demo data                                                  */
+/* ------------------------------------------------------------------ */
 
 type ReportStatus = 'Ready' | 'Processing';
+type ReportFormat = 'PDF' | 'CSV' | 'XLSX';
 
 interface Report {
   id: number;
@@ -10,60 +32,49 @@ interface Report {
   type: string;
   date: string;
   status: ReportStatus;
+  format: ReportFormat;
+  size?: string;
 }
 
 interface ReportTemplate {
   name: string;
   description: string;
   icon: string;
-  iconClass: string;
-  buttonClass: string;
+  format: ReportFormat;
 }
-
-const navigation = [
-  { label: 'National Analytics', icon: 'leaderboard', href: '/admin' },
-  { label: 'Operator Verification', icon: 'verified_user', href: '/admin/operator-verification' },
-  { label: 'Content Moderation', icon: 'gavel', href: '/admin/content-moderation' },
-  { label: 'Tourism Reports', icon: 'description', href: '/admin/revenue-tracking' },
-  { label: 'Portal Settings', icon: 'settings', href: '/admin/settings' },
-];
 
 const templates: ReportTemplate[] = [
   {
     name: 'Quarterly Regional Growth',
-    description: 'Detailed breakdown of visitor surges and economic impact across regions.',
+    description: 'Visitor surges and economic impact across all sixteen regions, with year-on-year comparison.',
     icon: 'insights',
-    iconClass: 'bg-primary/10 text-primary',
-    buttonClass: 'hover:bg-primary',
+    format: 'PDF',
   },
   {
     name: 'Annual Infrastructure Audit',
-    description: 'Assessment of roads, landmarks, and hospitality facility statuses.',
+    description: 'Road access, landmark condition and hospitality facility status from district inspections.',
     icon: 'construction',
-    iconClass: 'bg-secondary/10 text-secondary',
-    buttonClass: 'hover:bg-secondary',
+    format: 'XLSX',
   },
   {
     name: 'Revenue & Tax Compliance',
-    description: 'Financial tracking and operator tax contribution summaries.',
+    description: 'Receipts, the 1% tourism levy and operator tax contributions by licence class.',
     icon: 'receipt_long',
-    iconClass: 'bg-tertiary/10 text-tertiary',
-    buttonClass: 'hover:bg-tertiary',
+    format: 'CSV',
   },
   {
     name: 'Visitor Demographic Analysis',
-    description: 'Deep dive into age, origin, and interest patterns of tourists.',
+    description: 'Age, origin market and interest patterns, including diaspora and festival travel.',
     icon: 'group',
-    iconClass: 'bg-primary-fixed-dim/30 text-on-primary-fixed-variant',
-    buttonClass: 'hover:bg-primary-container',
+    format: 'PDF',
   },
 ];
 
 const initialReports: Report[] = [
-  { id: 1, name: 'Q3_Eastern_Region_Summary', type: 'Regional Growth', date: 'Oct 12, 2023', status: 'Ready' },
-  { id: 2, name: 'Annual_Accra_Hotels_2023', type: 'Infrastructure Audit', date: 'Oct 10, 2023', status: 'Processing' },
-  { id: 3, name: 'Demographics_Festivals_23', type: 'Visitor Analysis', date: 'Oct 08, 2023', status: 'Ready' },
-  { id: 4, name: 'Tax_Compliance_Log_Final', type: 'Revenue & Tax', date: 'Sep 30, 2023', status: 'Ready' },
+  { id: 1, name: 'Q3_Eastern_Region_Summary', type: 'Regional Growth', date: 'Oct 12, 2024', status: 'Ready', format: 'PDF', size: '2.4 MB' },
+  { id: 2, name: 'Annual_Accra_Hotels_2024', type: 'Infrastructure Audit', date: 'Oct 10, 2024', status: 'Processing', format: 'XLSX' },
+  { id: 3, name: 'Demographics_Festivals_24', type: 'Visitor Analysis', date: 'Oct 08, 2024', status: 'Ready', format: 'PDF', size: '5.1 MB' },
+  { id: 4, name: 'Tax_Compliance_Log_Final', type: 'Revenue & Tax', date: 'Sep 30, 2024', status: 'Ready', format: 'CSV', size: '812 KB' },
 ];
 
 const initialSchedules = [
@@ -72,30 +83,33 @@ const initialSchedules = [
   { id: 3, name: 'Heritage Audit', cadence: 'Biannual Schedule', email: '', enabled: false },
 ];
 
-function Icon({
-  name,
-  className = '',
-  filled = false,
-}: {
-  name: string;
-  className?: string;
-  filled?: boolean;
-}) {
-  return (
-    <span
-      aria-hidden="true"
-      className={`material-symbols-outlined ${className}`}
-      style={filled ? { fontVariationSettings: "'FILL' 1" } : undefined}
-    >
-      {name}
-    </span>
-  );
-}
+type Period = 'month' | 'quarter' | 'year';
+
+const periods: { value: Period; label: string; caption: string; factor: number; growth: number }[] = [
+  { value: 'month', label: '30 days', caption: 'Dec 2024', factor: 0.099, growth: 8.1 },
+  { value: 'quarter', label: 'Quarter', caption: 'Q4 2024', factor: 0.267, growth: 7.4 },
+  { value: 'year', label: 'Year', caption: 'Calendar 2024', factor: 1, growth: 8.2 },
+];
+
+const categories = [
+  { name: 'Accommodation', share: 0.38, note: 'Hotels, guesthouses, eco-lodges' },
+  { name: 'Food & beverage', share: 0.19, note: 'Restaurants, chop bars, beach bars' },
+  { name: 'Tours & attractions', share: 0.16, note: 'Park fees, guided tours, canopy walks' },
+  { name: 'Transport', share: 0.14, note: 'Domestic flights, VIP coaches, car hire' },
+  { name: 'Events & festivals', share: 0.08, note: 'PANAFEST, Homowo, Chale Wote' },
+  { name: 'Crafts & retail', share: 0.05, note: 'Kente, beads, Bonwire & Ntonso' },
+];
+
+const formatTone: Record<ReportFormat, string> = {
+  PDF: 'bg-error/[0.08] text-error',
+  CSV: 'bg-primary/10 text-primary',
+  XLSX: 'bg-secondary-container/30 text-on-secondary-container',
+};
 
 function downloadReportsCsv(reports: Report[], filename: string) {
   const rows = [
-    ['Report Name', 'Type', 'Date', 'Status'],
-    ...reports.map((report) => [report.name, report.type, report.date, report.status]),
+    ['Report Name', 'Type', 'Date', 'Status', 'Format'],
+    ...reports.map((report) => [report.name, report.type, report.date, report.status, report.format]),
   ];
   const csv = rows
     .map((row) => row.map((cell) => `"${cell.replaceAll('"', '""')}"`).join(','))
@@ -108,26 +122,72 @@ function downloadReportsCsv(reports: Report[], filename: string) {
   URL.revokeObjectURL(url);
 }
 
+function formatCedis(millions: number) {
+  if (millions >= 1000) return { value: millions / 1000, suffix: 'B', decimals: 2 };
+  if (millions >= 1) return { value: millions, suffix: 'M', decimals: millions >= 100 ? 0 : 1 };
+  return { value: millions * 1000, suffix: 'K', decimals: 0 };
+}
+
+/* ------------------------------------------------------------------ */
+/*  Page                                                               */
+/* ------------------------------------------------------------------ */
+
 export function AdminTourismReports() {
   const [reports, setReports] = useState(initialReports);
   const [schedules, setSchedules] = useState(initialSchedules);
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState('All types');
   const [isFilterOpen, setIsFilterOpen] = useState(false);
-  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
-  const [notice, setNotice] = useState('');
   const [nextId, setNextId] = useState(5);
+  const [period, setPeriod] = useState<Period>('year');
+  const [region, setRegion] = useState('All regions');
+  const [downloads, setDownloads] = useState<Record<number, number | 'done'>>({});
+  const { toasts, push, dismiss } = useAnalyticsToasts();
+  const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
+
+  useEffect(() => {
+    const list = timers.current;
+    return () => list.forEach((timer) => clearTimeout(timer));
+  }, []);
 
   const filteredReports = useMemo(() => {
     const query = search.trim().toLowerCase();
     return reports.filter((report) => {
-      const matchesSearch = !query || `${report.name} ${report.type} ${report.status}`.toLowerCase().includes(query);
+      const matchesSearch =
+        !query || `${report.name} ${report.type} ${report.status} ${report.format}`.toLowerCase().includes(query);
       return matchesSearch && (typeFilter === 'All types' || report.type === typeFilter);
     });
   }, [reports, search, typeFilter]);
 
   const reportTypes = Array.from(new Set(reports.map((report) => report.type)));
 
+  /* --- Metrics for the selected period / region ------------------- */
+  const periodInfo = periods.find((p) => p.value === period) ?? periods[2];
+  const regionInfo = ANALYTICS_REGIONS.find((r) => r.name === region);
+  const receipts = (regionInfo?.revenue ?? ANALYTICS_TOTAL_RECEIPTS) * periodInfo.factor;
+  const visitors = (regionInfo?.visitors ?? ANALYTICS_TOTAL_VISITORS) * 1000 * periodInfo.factor;
+  const growth = regionInfo ? regionInfo.growth * (periodInfo.growth / 8.2) : periodInfo.growth;
+  const levy = receipts * 0.01;
+  const spendPerVisitor = (receipts * 1_000_000) / Math.max(1, visitors);
+  const receiptsFmt = formatCedis(receipts);
+  const levyFmt = formatCedis(levy);
+
+  const categoryItems = categories.map((category) => {
+    const amount = receipts * category.share;
+    const fmt = formatCedis(amount);
+    return {
+    id: category.name,
+    label: category.name,
+    caption: category.note,
+    value: amount,
+    display: `₵${fmt.value.toFixed(fmt.decimals)}${fmt.suffix}`,
+    trailing: (
+      <span className="text-[12px] text-on-surface-variant tabular">{Math.round(category.share * 100)}%</span>
+    ),
+    };
+  });
+
+  /* --- Actions ---------------------------------------------------- */
   function generateReport(template?: ReportTemplate) {
     const name = template?.name ?? 'Tourism_Operational_Overview';
     const type = template
@@ -139,515 +199,557 @@ export function AdminTourismReports() {
             ? 'Revenue & Tax'
             : 'Visitor Analysis'
       : 'Operational Overview';
+    const id = nextId;
     const report: Report = {
-      id: nextId,
-      name: `${name.replaceAll(/[^a-zA-Z0-9]+/g, '_')}_${nextId}`,
+      id,
+      name: `${name.replaceAll(/[^a-zA-Z0-9]+/g, '_')}_${id}`,
       type,
       date: new Intl.DateTimeFormat('en', { month: 'short', day: '2-digit', year: 'numeric' }).format(new Date()),
       status: 'Processing',
+      format: template?.format ?? 'PDF',
     };
     setReports((current) => [report, ...current]);
-    setNextId((id) => id + 1);
+    setNextId((value) => value + 1);
     setSearch('');
     setTypeFilter('All types');
-    setNotice(`${template?.name ?? 'Tourism report'} added to the report queue.`);
+    push(`${template?.name ?? 'Tourism report'} added to the report queue.`, 'info');
+
+    // Simulate the report service finishing the job.
+    timers.current.push(
+      setTimeout(() => {
+        setReports((current) =>
+          current.map((item) => (item.id === id ? { ...item, status: 'Ready', size: '1.8 MB' } : item)),
+        );
+        push(`${report.name} is ready to download.`);
+      }, 4500),
+    );
+  }
+
+  function startDownload(report: Report) {
+    if (downloads[report.id] !== undefined) return;
+    let progress = 0;
+    setDownloads((current) => ({ ...current, [report.id]: 0 }));
+    const interval = setInterval(() => {
+      progress = Math.min(100, progress + 9 + Math.round(Math.random() * 10));
+      if (progress < 100) {
+        setDownloads((current) => ({ ...current, [report.id]: progress }));
+        return;
+      }
+      clearInterval(interval);
+      downloadReportsCsv([report], `${report.name}.csv`);
+      setDownloads((current) => ({ ...current, [report.id]: 'done' }));
+      timers.current.push(
+        setTimeout(
+          () =>
+            setDownloads((latest) => {
+              const copy = { ...latest };
+              delete copy[report.id];
+              return copy;
+            }),
+          1800,
+        ),
+      );
+    }, 80);
+    timers.current.push(interval);
   }
 
   function toggleSchedule(id: number) {
     setSchedules((current) =>
-      current.map((schedule) =>
-        schedule.id === id ? { ...schedule, enabled: !schedule.enabled } : schedule,
-      ),
+      current.map((schedule) => (schedule.id === id ? { ...schedule, enabled: !schedule.enabled } : schedule)),
     );
   }
 
   function addSchedule() {
     const id = Math.max(0, ...schedules.map((schedule) => schedule.id)) + 1;
-    setSchedules((current) => [
-      ...current,
-      { id, name: 'New Tourism Report', cadence: 'Monthly', email: '', enabled: true },
-    ]);
-    setNotice('A monthly report schedule was added.');
+    setSchedules((current) => [...current, { id, name: 'New Tourism Report', cadence: 'Monthly', email: '', enabled: true }]);
+    push('A monthly report schedule was added.');
   }
 
   function shareReport(report: Report) {
     if (!navigator.clipboard) {
-      setNotice('Clipboard access is unavailable in this browser.');
+      push('Clipboard access is unavailable in this browser.', 'error');
       return;
     }
     navigator.clipboard
       .writeText(report.name)
-      .then(() => setNotice(`Copied "${report.name}" to the clipboard.`))
-      .catch(() => setNotice('Could not copy the report name to the clipboard.'));
+      .then(() => push(`Copied "${report.name}" to the clipboard.`))
+      .catch(() => push('Could not copy the report name to the clipboard.', 'error'));
   }
 
-  function reportRow(report: Report) {
-    const statusClass =
-      report.status === 'Ready'
-        ? 'bg-primary-fixed-dim/30 text-on-primary-fixed-variant'
-        : 'bg-secondary-fixed-dim/30 text-on-secondary-fixed-variant';
-
+  function renderDownload(report: Report, compact = false) {
+    const state = downloads[report.id];
+    if (report.status !== 'Ready') {
+      return (
+        <span
+          className={`inline-flex items-center justify-center text-outline ${compact ? 'h-10 w-10' : 'h-9 w-9'}`}
+          title="Report is processing"
+        >
+          <Icon name="hourglass_top" className="animate-pulse text-[18px]" />
+          <span className="sr-only">Report is processing</span>
+        </span>
+      );
+    }
+    const r = 14;
+    const c = 2 * Math.PI * r;
     return (
-      <>
-        <td className="px-6 py-5">
-          <div className="flex items-center gap-3">
-            <Icon
-              name={report.status === 'Ready' ? 'picture_as_pdf' : 'analytics'}
-              className={report.status === 'Ready' ? 'text-primary' : 'text-secondary'}
+      <button
+        type="button"
+        onClick={() => startDownload(report)}
+        aria-label={
+          state === 'done'
+            ? `${report.name} downloaded`
+            : typeof state === 'number'
+              ? `Downloading ${report.name}, ${state}%`
+              : `Download ${report.name} data`
+        }
+        title="Download report data"
+        className={`press relative inline-flex items-center justify-center rounded-full transition-colors ${
+          compact ? 'h-10 w-10' : 'h-9 w-9'
+        } ${
+          state === 'done'
+            ? 'bg-primary text-on-primary'
+            : typeof state === 'number'
+              ? 'text-primary'
+              : 'text-on-surface-variant hover:bg-primary/10 hover:text-primary'
+        }`}
+      >
+        {typeof state === 'number' && (
+          <svg viewBox="0 0 32 32" className="absolute inset-0 h-full w-full -rotate-90" aria-hidden="true">
+            <circle cx="16" cy="16" r={r} fill="none" strokeWidth="2" className="stroke-primary/15" />
+            <circle
+              cx="16"
+              cy="16"
+              r={r}
+              fill="none"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeDasharray={c}
+              strokeDashoffset={c * (1 - state / 100)}
+              className="stroke-primary transition-[stroke-dashoffset] duration-100"
             />
-            <span className="font-label-lg text-on-surface">{report.name}</span>
-          </div>
-        </td>
-        <td className="px-6 py-5 text-body-md text-on-surface-variant">{report.type}</td>
-        <td className="px-6 py-5 text-body-md text-on-surface-variant">{report.date}</td>
-        <td className="px-6 py-5">
-          <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-label-sm ${statusClass}`}>
-            {report.status === 'Processing' && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-secondary" />}
-            {report.status}
-          </span>
-        </td>
-        <td className="px-6 py-5 text-right">
-          {report.status === 'Ready' ? (
-            <div className="flex items-center justify-end gap-1">
-              <button
-                type="button"
-                onClick={() => downloadReportsCsv([report], `${report.name}.csv`)}
-                aria-label={`Download ${report.name} data`}
-                title="Download report data"
-                className="rounded p-2 text-on-surface-variant transition-colors hover:text-primary"
-              >
-                <Icon name="download" className="text-[20px]" />
-              </button>
-              <button
-                type="button"
-                onClick={() => shareReport(report)}
-                aria-label={`Copy ${report.name} name`}
-                title="Copy report name"
-                className="rounded p-2 text-on-surface-variant transition-colors hover:text-primary"
-              >
-                <Icon name="share" className="text-[20px]" />
-              </button>
-            </div>
-          ) : (
-            <span className="inline-flex items-center justify-end p-2 text-outline" title="Report is processing">
-              <Icon name="lock" className="text-[20px]" />
-              <span className="sr-only">Report is processing</span>
-            </span>
-          )}
-        </td>
-      </>
+          </svg>
+        )}
+        {state === 'done' ? (
+          <Icon name="check" className="animate-scale-in text-[18px]" />
+        ) : typeof state === 'number' ? (
+          <span className="text-[9px] font-semibold tabular">{state}</span>
+        ) : (
+          <Icon name="download" className="text-[20px]" />
+        )}
+      </button>
+    );
+  }
+
+  function renderFormatBadge(format: ReportFormat) {
+    return (
+      <span
+        className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[10px] font-bold tracking-wide ${formatTone[format]}`}
+        aria-label={`${format} file`}
+      >
+        {format}
+      </span>
     );
   }
 
   return (
-    <div className="min-h-screen bg-background text-on-surface">
-      <aside className="fixed left-0 top-0 z-50 hidden h-screen w-72 flex-col overflow-y-auto border-r border-outline-variant bg-surface py-8 lg:flex">
-        <div className="mb-10 flex items-center gap-3 px-8">
-          <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary-container text-white">
-            <Icon name="account_balance" />
-          </span>
-          <div>
-            <a href="/admin" className="font-headline-md text-headline-md font-bold text-primary">GTA Admin</a>
-            <p className="text-label-sm text-on-surface-variant">Infrastructure Portal</p>
-          </div>
-        </div>
-        <nav aria-label="Admin navigation" className="flex-1 space-y-1">
-          {navigation.map((item) => {
-            const active = item.label === 'Tourism Reports';
-            return (
-              <a
-                key={item.label}
-                href={item.href}
-                aria-current={active ? 'page' : undefined}
-                className={`flex items-center gap-4 border-r-4 px-6 py-3 transition-colors duration-200 ${
-                  active
-                    ? 'border-primary bg-primary/5 font-bold text-primary'
-                    : 'border-transparent font-medium text-on-surface-variant hover:bg-surface-container-high'
-                }`}
-              >
-                <Icon name={item.icon} filled={active} />
-                <span className="text-label-lg">{item.label}</span>
-              </a>
-            );
-          })}
-        </nav>
-        <div className="mt-auto px-6">
-          <button
-            type="button"
-            onClick={() => setNotice('Emergency response contact is not configured in this demo.')}
-            className="flex w-full items-center justify-center gap-2 rounded-xl bg-error px-4 py-3 font-label-lg text-on-error transition-all hover:bg-error/90 active:scale-95"
-          >
-            <Icon name="emergency_home" filled />
-            Emergency Response
-          </button>
-        </div>
-      </aside>
-
-      <header className="sticky top-0 z-40 flex h-16 items-center justify-between border-b border-outline-variant/30 bg-surface px-4 shadow-sm lg:hidden">
-        <div className="flex items-center gap-4">
-          <button
-            type="button"
-            aria-label={isMobileMenuOpen ? 'Close admin menu' : 'Open admin menu'}
-            aria-expanded={isMobileMenuOpen}
-            onClick={() => setIsMobileMenuOpen((open) => !open)}
-            className="text-on-surface-variant hover:text-primary"
-          >
-            <Icon name={isMobileMenuOpen ? 'close' : 'menu'} />
-          </button>
-          <a href="/admin" className="font-headline-md text-headline-md font-bold text-primary">Tourism Reports</a>
-        </div>
-        <button type="button" aria-label="Notifications" className="relative text-on-surface-variant">
-          <Icon name="notifications" />
-          <span className="absolute right-0 top-0 h-2 w-2 rounded-full bg-error" />
-        </button>
-      </header>
-
-      {isMobileMenuOpen && (
-        <div
-          className="fixed inset-0 z-[70] bg-on-surface/40 lg:hidden"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setIsMobileMenuOpen(false);
-          }}
+    <PortalShell
+      portal="admin"
+      breadcrumbs={[{ label: 'Tourism Reports' }]}
+      topBarActions={
+        <button
+          type="button"
+          onClick={() => push('Emergency response contact is not configured in this demo.', 'error')}
+          className="inline-flex h-10 items-center gap-1.5 rounded-xl px-2.5 text-[13px] font-medium text-error transition-colors hover:bg-error/10"
+          aria-label="Emergency response"
         >
-          <nav aria-label="Admin navigation" className="flex h-full w-[min(20rem,85vw)] flex-col bg-surface p-5 shadow-xl">
-            <div className="mb-6 border-b border-outline-variant/50 pb-5">
-              <p className="font-headline-md text-headline-md font-bold text-primary">GTA Admin</p>
-              <p className="mt-1 text-label-sm uppercase tracking-widest text-outline">Infrastructure Portal</p>
-            </div>
-            <div className="space-y-1">
-              {navigation.map((item) => {
-                const active = item.label === 'Tourism Reports';
-                return (
-                  <a
-                    key={item.label}
-                    href={item.href}
-                    aria-current={active ? 'page' : undefined}
-                    onClick={() => setIsMobileMenuOpen(false)}
-                    className={`flex items-center gap-3 rounded-lg px-4 py-3 ${
-                      active ? 'bg-primary/5 font-semibold text-primary' : 'text-on-surface-variant'
-                    }`}
-                  >
-                    <Icon name={item.icon} filled={active} />
-                    {item.label}
-                  </a>
-                );
-              })}
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setNotice('Emergency response contact is not configured in this demo.');
-                setIsMobileMenuOpen(false);
-              }}
-              className="mt-auto flex items-center justify-center gap-2 rounded-xl bg-error px-4 py-3 font-semibold text-on-error"
-            >
-              <Icon name="emergency_home" />
-              Emergency Response
-            </button>
-          </nav>
-        </div>
-      )}
+          <Icon name="emergency_home" className="text-[20px]" />
+          <span className="hidden md:inline">Emergency</span>
+        </button>
+      }
+    >
+      <PageHeading
+        eyebrow="Tourism Reports"
+        title="Receipts & reporting"
+        description="Where Ghana’s tourism cedi is earned, and the reports that go to the Ministry, regional directorates and Parliament."
+        actions={
+          <button type="button" onClick={() => generateReport()} className={analyticsButton.primary}>
+            <Icon name="add_chart" className="text-[18px]" />
+            Generate new report
+          </button>
+        }
+      />
 
-      <main className="min-h-screen lg:ml-72">
-        <header className="sticky top-0 z-30 hidden h-20 items-center justify-between border-b border-outline-variant bg-surface-bright px-6 lg:flex xl:px-16">
-          <div className="flex min-w-0 flex-1 items-center gap-6">
-            <h1 className="shrink-0 font-display-lg text-headline-md font-black tracking-tight text-primary">Admin Portal</h1>
-            <label className="relative w-full max-w-sm">
-              <Icon name="search" className="absolute left-4 top-1/2 -translate-y-1/2 text-on-surface-variant" />
-              <input
-                type="search"
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                aria-label="Search analytics or reports"
-                placeholder="Search analytics or reports..."
-                className="w-full rounded-full border-none bg-surface-container py-2.5 pl-12 pr-4 text-body-md placeholder:text-outline focus:ring-2 focus:ring-primary/20"
-              />
-            </label>
-          </div>
-          <div className="ml-6 flex shrink-0 items-center gap-4 text-on-surface-variant">
-            <button type="button" aria-label="Notifications" className="relative rounded-full p-2 hover:bg-surface-container">
-              <Icon name="notifications" />
-              <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-error" />
-            </button>
-            <button type="button" aria-label="Help" className="rounded-full p-2 hover:bg-surface-container">
-              <Icon name="help" />
-            </button>
-            <button type="button" aria-label="Apps" className="rounded-full p-2 hover:bg-surface-container">
-              <Icon name="apps" />
-            </button>
-            <span className="h-8 w-px bg-outline-variant" />
-            <div className="flex items-center gap-3">
-              <div className="hidden text-right xl:block">
-                <p className="text-label-lg leading-tight text-on-surface">Kwame Mensah</p>
-                <p className="text-label-sm leading-tight text-on-surface-variant">Senior Administrator</p>
-              </div>
-              <span className="flex h-10 w-10 items-center justify-center rounded-full border-2 border-primary/20 bg-primary-container font-bold text-on-primary-container">
-                KM
-              </span>
-            </div>
-          </div>
-        </header>
-
-        <div className="bg-surface-container-low px-4 pb-28 pt-6 sm:px-6 lg:min-h-[calc(100vh-5rem)] lg:px-10 lg:py-10">
-          <div className="mb-8 flex flex-col gap-6 md:flex-row md:items-end md:justify-between lg:mb-12">
-            <div>
-              <div className="mb-3 flex items-center gap-2 text-label-sm text-on-surface-variant">
-                <span>Admin</span>
-                <Icon name="chevron_right" className="text-[14px]" />
-                <span className="font-bold text-primary">Reports</span>
-              </div>
-              <h2 className="font-headline-lg text-headline-lg text-on-surface">Tourism Reports</h2>
-              <p className="mt-2 max-w-2xl text-body-md text-on-surface-variant">
-                Access comprehensive data regarding regional growth, infrastructure audits, and visitor demographics for the Republic of Ghana.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => generateReport()}
-              className="flex w-full items-center justify-center gap-3 rounded-xl bg-primary-container px-6 py-3.5 font-label-lg text-white shadow-lg shadow-primary/20 transition-all hover:-translate-y-0.5 hover:bg-primary-container/90 active:scale-95 md:w-auto md:px-8"
-            >
-              <Icon name="add_chart" />
-              Generate New Report
-            </button>
-          </div>
-
-          {notice && (
-            <div role="status" className="mb-6 flex items-center justify-between gap-4 rounded-xl border border-primary/20 bg-primary/5 px-4 py-3 text-sm text-on-primary-fixed-variant">
-              <span>{notice}</span>
-              <button type="button" aria-label="Dismiss notification" onClick={() => setNotice('')} className="rounded p-1 hover:bg-primary/10">
-                <Icon name="close" />
-              </button>
-            </div>
-          )}
-
-          <label className="relative mb-6 block lg:hidden">
-            <Icon name="search" className="absolute left-4 top-1/2 -translate-y-1/2 text-on-surface-variant" />
-            <input
-              type="search"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              aria-label="Search reports"
-              placeholder="Search for reports..."
-              className="w-full rounded-xl border border-outline-variant/20 bg-surface-container py-3 pl-12 pr-4 text-body-md placeholder:text-on-surface-variant focus:border-primary focus:ring-0"
-            />
+      {/* Filters */}
+      <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between animate-fade-up" style={{ animationDelay: '120ms' }}>
+        <AnalyticsSegmented
+          label="Reporting period"
+          value={period}
+          onChange={setPeriod}
+          options={periods.map((p) => ({ value: p.value, label: p.label }))}
+          className="sm:w-[280px]"
+        />
+        <div className="flex items-center gap-2">
+          <label htmlFor="report-region" className="shrink-0 text-[13px] text-on-surface-variant">
+            Region
           </label>
+          <select
+            id="report-region"
+            value={region}
+            onChange={(event) => setRegion(event.target.value)}
+            className={`${analyticsInputClass} py-2 sm:w-56`}
+          >
+            <option>All regions</option>
+            {ANALYTICS_REGIONS.map((r) => (
+              <option key={r.name}>{r.name}</option>
+            ))}
+          </select>
+        </div>
+      </div>
 
-          <section aria-labelledby="report-templates-title" className="mb-10 lg:mb-16">
-            <div className="mb-5 flex items-center justify-between lg:mb-8">
-              <h3 id="report-templates-title" className="font-headline-md text-headline-md text-on-surface">Report Templates</h3>
-              <span className="hidden items-center gap-1 text-label-lg text-primary sm:inline-flex">
-                Choose a template to generate a report <Icon name="arrow_forward" className="text-[18px]" />
-              </span>
-            </div>
-            <div className="-mx-4 flex gap-4 overflow-x-auto px-4 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:mx-0 md:grid md:grid-cols-2 md:gap-6 md:overflow-visible md:px-0 md:pb-0 xl:grid-cols-4">
-              {templates.map((template) => (
-                <article
-                  key={template.name}
-                  className="w-56 shrink-0 rounded-2xl border border-outline-variant bg-white p-5 transition-all hover:border-primary/50 hover:shadow-xl hover:shadow-primary/5 md:w-auto md:p-6"
-                >
-                  <span className={`mb-5 flex h-12 w-12 items-center justify-center rounded-xl ${template.iconClass}`}>
-                    <Icon name={template.icon} filled />
+      {/* Summary metrics */}
+      <section
+        aria-label={`Summary for ${region}, ${periodInfo.caption}`}
+        className="grid grid-cols-2 overflow-hidden rounded-2xl border border-outline-variant/70 bg-surface-container-lowest lg:grid-cols-4"
+      >
+        {[
+          {
+            label: 'Gross receipts',
+            node: <CountUp key={`r-${period}-${region}`} value={receiptsFmt.value} decimals={receiptsFmt.decimals} prefix="₵" suffix={receiptsFmt.suffix} />,
+            foot: <AnalyticsDelta value={growth} label="versus prior period" />,
+          },
+          {
+            label: 'Tourism levy (1%)',
+            node: <CountUp key={`l-${period}-${region}`} value={levyFmt.value} decimals={levyFmt.decimals} prefix="₵" suffix={levyFmt.suffix} />,
+            foot: <span className="text-[12px] text-outline">96.8% collected on time</span>,
+          },
+          {
+            label: 'Visitor arrivals',
+            node: <CountUp key={`v-${period}-${region}`} value={Math.round(visitors)} />,
+            foot: <span className="text-[12px] text-outline">{periodInfo.caption}</span>,
+          },
+          {
+            label: 'Spend per visitor',
+            node: <CountUp key={`s-${period}-${region}`} value={Math.round(spendPerVisitor)} prefix="₵" />,
+            foot: <span className="text-[12px] text-outline">{region === 'All regions' ? 'National average' : region}</span>,
+          },
+        ].map((metric, i) => (
+          <div
+            key={metric.label}
+            className={`p-4 sm:p-6 ${i % 2 === 1 ? 'border-l border-outline-variant/60' : ''} ${
+              i >= 2 ? 'border-t border-outline-variant/60 lg:border-t-0' : ''
+            } ${i === 2 ? 'lg:border-l' : ''}`}
+          >
+            <p className="text-[12px] font-medium uppercase tracking-[0.1em] text-on-surface-variant">{metric.label}</p>
+            <p className="mt-2 font-display text-[24px] font-medium leading-none tracking-tight text-on-surface sm:text-[32px]">
+              {metric.node}
+            </p>
+            <div className="mt-3">{metric.foot}</div>
+          </div>
+        ))}
+      </section>
+
+      <div className="mt-6 grid grid-cols-1 gap-6 xl:grid-cols-12">
+        {/* Revenue by category */}
+        <Reveal className="xl:col-span-7">
+          <AnalyticsPanel
+            title="Receipts by category"
+            description={`${region === 'All regions' ? 'Nationwide' : `${region} Region`} · ${periodInfo.caption}. Accommodation leads, as it has every year since 2019.`}
+            className="h-full"
+          >
+            <AnalyticsBarList items={categoryItems} highlightId="Accommodation" />
+            <p className="mt-5 border-t border-outline-variant/60 pt-4 text-[12px] leading-relaxed text-outline">
+              Category shares are estimated from operator returns and MoMo settlement data. Values in Ghana cedis.
+            </p>
+          </AnalyticsPanel>
+        </Reveal>
+
+        {/* Templates */}
+        <Reveal className="xl:col-span-5" delay={90}>
+          <AnalyticsPanel
+            title="Start from a template"
+            description="Each template queues a new report with this period’s data."
+            bodyClassName=""
+            className="h-full"
+          >
+            <ol className="divide-y divide-outline-variant/60">
+              {templates.map((template, i) => (
+                <li key={template.name} className="group flex items-start gap-4 px-5 py-4 sm:px-6">
+                  <span className="pt-0.5 font-display text-[20px] font-medium leading-none text-outline tabular">
+                    {String(i + 1).padStart(2, '0')}
                   </span>
-                  <h4 className="mb-2 font-label-lg text-lg text-on-surface">{template.name}</h4>
-                  <p className="mb-5 text-label-sm text-on-surface-variant">{template.description}</p>
+                  <div className="min-w-0 flex-1">
+                    <h3 className="flex items-center gap-2 text-[14px] font-semibold text-on-surface">
+                      {template.name}
+                      <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${formatTone[template.format]}`}>
+                        {template.format}
+                      </span>
+                    </h3>
+                    <p className="mt-0.5 text-[13px] leading-relaxed text-on-surface-variant">{template.description}</p>
+                  </div>
                   <button
                     type="button"
                     onClick={() => generateReport(template)}
-                    className={`w-full rounded-lg bg-surface-container-high py-2 font-label-sm text-on-surface transition-colors ${template.buttonClass} hover:text-white`}
+                    aria-label={`Generate ${template.name}`}
+                    className="press flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-outline-variant text-on-surface-variant transition-colors hover:border-ink hover:bg-ink hover:text-white"
                   >
-                    Select Template
+                    <Icon name="arrow_forward" className="text-[18px] transition-transform duration-300 group-hover:translate-x-0.5" />
                   </button>
-                </article>
+                </li>
               ))}
+            </ol>
+          </AnalyticsPanel>
+        </Reveal>
+      </div>
+
+      <div className="mt-6 grid grid-cols-1 gap-6 xl:grid-cols-3">
+        {/* Report library */}
+        <section aria-labelledby="recent-reports-title" className="min-w-0 xl:col-span-2">
+          <div className="overflow-hidden rounded-2xl border border-outline-variant/70 bg-surface-container-lowest">
+            <div className="flex flex-col gap-3 border-b border-outline-variant/60 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+              <div>
+                <h2 id="recent-reports-title" className="text-[15px] font-semibold text-on-surface">Report library</h2>
+                <p className="text-[13px] text-on-surface-variant">Generated in the last 90 days.</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <label className="relative min-w-0 flex-1 sm:w-56 sm:flex-none">
+                  <span className="sr-only">Search reports</span>
+                  <Icon name="search" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[18px] text-outline" />
+                  <input
+                    type="search"
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
+                    placeholder="Search reports"
+                    className={`${analyticsInputClass} py-2 pl-9`}
+                  />
+                </label>
+                <button
+                  type="button"
+                  aria-label={isFilterOpen ? 'Hide report filters' : 'Show report filters'}
+                  aria-expanded={isFilterOpen}
+                  onClick={() => setIsFilterOpen((open) => !open)}
+                  className={`${analyticsButton.icon} ${isFilterOpen || typeFilter !== 'All types' ? 'border-primary/40 text-primary' : ''}`}
+                >
+                  <Icon name="filter_list" className="text-[18px]" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    downloadReportsCsv(filteredReports, 'ghanaxplore-tourism-reports.csv');
+                    push(`Exported ${filteredReports.length} report${filteredReports.length === 1 ? '' : 's'}.`);
+                  }}
+                  aria-label="Export visible reports as CSV"
+                  className={analyticsButton.icon}
+                >
+                  <Icon name="download" className="text-[18px]" />
+                </button>
+              </div>
             </div>
-          </section>
 
-          <div className="grid grid-cols-1 gap-8 xl:grid-cols-3">
-            <section aria-labelledby="recent-reports-title" className="min-w-0 xl:col-span-2">
-              <div className="overflow-hidden rounded-3xl border border-outline-variant bg-white shadow-sm">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-outline-variant p-5 sm:p-6">
-                  <h3 id="recent-reports-title" className="font-headline-md text-headline-md text-on-surface">Recent Reports</h3>
-                  <div className="flex items-center gap-2">
-                    <label className="relative">
-                      <span className="sr-only">Filter reports by type</span>
-                      <select
-                        value={typeFilter}
-                        onChange={(event) => setTypeFilter(event.target.value)}
-                        className={`${isFilterOpen ? 'block' : 'hidden sm:block'} max-w-44 rounded-lg border border-outline-variant bg-white py-2 pl-3 pr-8 text-sm focus:border-primary focus:ring-primary`}
-                      >
-                        <option>All types</option>
-                        {reportTypes.map((type) => <option key={type}>{type}</option>)}
-                      </select>
-                    </label>
-                    <button
-                      type="button"
-                      aria-label={isFilterOpen ? 'Hide report filters' : 'Show report filters'}
-                      aria-expanded={isFilterOpen}
-                      onClick={() => setIsFilterOpen((open) => !open)}
-                      className="rounded-lg border border-outline-variant p-2 transition-colors hover:bg-surface-container-low"
-                    >
-                      <Icon name="filter_list" className="text-[20px]" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => downloadReportsCsv(filteredReports, 'ghanaxplore-tourism-reports.csv')}
-                      aria-label="Export visible reports as CSV"
-                      className="rounded-lg border border-outline-variant p-2 transition-colors hover:bg-surface-container-low"
-                    >
-                      <Icon name="download" className="text-[20px]" />
-                    </button>
-                  </div>
-                </div>
-                <div className="hidden overflow-x-auto md:block">
-                  <table className="w-full min-w-[700px] text-left">
-                    <thead className="bg-surface-container-lowest">
-                      <tr>
-                        {['Report Name', 'Type', 'Date', 'Status', 'Actions'].map((label) => (
-                          <th key={label} scope="col" className={`px-6 py-4 font-label-sm uppercase tracking-wider text-on-surface-variant ${label === 'Actions' ? 'text-right' : ''}`}>
-                            {label}
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-outline-variant">
-                      {filteredReports.map((report) => <tr key={report.id} className="transition-colors hover:bg-surface-container-low">{reportRow(report)}</tr>)}
-                    </tbody>
-                  </table>
-                  {filteredReports.length === 0 && <p className="p-8 text-center text-sm text-on-surface-variant">No reports match your search.</p>}
-                </div>
-                <div className="space-y-3 p-4 md:hidden">
-                  {filteredReports.map((report) => (
-                    <article key={report.id} className="flex items-center justify-between gap-3 rounded-2xl border border-outline-variant/30 bg-surface p-4">
-                      <div className="flex min-w-0 items-center gap-3">
-                        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-primary/5 text-primary">
-                          <Icon name={report.status === 'Ready' ? 'description' : 'analytics'} />
-                        </span>
-                        <div className="min-w-0">
-                          <h4 className="truncate font-bold text-on-surface">{report.name}</h4>
-                          <p className="truncate text-xs text-on-surface-variant">{report.type} · {report.date}</p>
-                          <span className={`mt-1 inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold ${report.status === 'Ready' ? 'bg-primary-fixed-dim/30 text-on-primary-fixed-variant' : 'bg-secondary-fixed-dim/30 text-on-secondary-fixed-variant'}`}>
-                            {report.status}
-                          </span>
-                        </div>
-                      </div>
-                      {report.status === 'Ready' ? (
-                        <button
-                          type="button"
-                          onClick={() => downloadReportsCsv([report], `${report.name}.csv`)}
-                          aria-label={`Download ${report.name} data`}
-                          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-on-surface-variant hover:bg-primary/10 hover:text-primary"
-                        >
-                          <Icon name="download" />
-                        </button>
-                      ) : <Icon name="lock" className="shrink-0 p-2 text-outline" />}
-                    </article>
-                  ))}
-                  {filteredReports.length === 0 && <p className="py-8 text-center text-sm text-on-surface-variant">No reports match your search.</p>}
-                </div>
-                <div className="flex items-center justify-between border-t border-outline-variant bg-surface-container-lowest px-5 py-4 text-label-sm text-on-surface-variant sm:px-6">
-                  <span>Showing {filteredReports.length} of {reports.length} reports</span>
-                  <button
-                    type="button"
-                    onClick={() => setReports(initialReports)}
-                    disabled={reports.length === initialReports.length}
-                    className="rounded-lg border border-outline-variant px-3 py-1.5 font-label-sm transition-colors hover:bg-surface-container-low disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    Reset demo data
-                  </button>
-                </div>
-              </div>
-            </section>
-
-            <section aria-labelledby="scheduled-title" className="xl:col-span-1">
-              <div className="h-full rounded-3xl border border-outline-variant bg-white p-5 shadow-sm sm:p-6">
-                <div className="mb-6 flex items-center justify-between">
-                  <h3 id="scheduled-title" className="font-headline-md text-headline-md text-on-surface">Scheduled Reports</h3>
-                  <button
-                    type="button"
-                    onClick={addSchedule}
-                    aria-label="Add scheduled report"
-                    className="flex h-9 w-9 items-center justify-center rounded-full bg-primary-container text-white transition-transform hover:scale-105 active:scale-95"
-                  >
-                    <Icon name="add" className="text-[18px]" />
-                  </button>
-                </div>
-                <div className="space-y-4">
-                  {schedules.map((schedule) => (
-                    <article key={schedule.id} className={`rounded-2xl border border-outline-variant/30 bg-surface-container-low p-4 ${schedule.enabled ? '' : 'opacity-60'}`}>
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="flex items-center gap-3">
-                          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-white text-primary shadow-sm">
-                            <Icon name={schedule.name.includes('Weekly') ? 'update' : schedule.name.includes('Heritage') ? 'history' : 'calendar_month'} />
-                          </span>
-                          <div>
-                            <h4 className="font-label-lg text-on-surface">{schedule.name}</h4>
-                            <p className="text-label-sm text-on-surface-variant">{schedule.cadence}</p>
-                          </div>
-                        </div>
-                        <label className="relative inline-flex shrink-0 cursor-pointer items-center">
-                          <span className="sr-only">Enable {schedule.name}</span>
-                          <input
-                            type="checkbox"
-                            checked={schedule.enabled}
-                            onChange={() => toggleSchedule(schedule.id)}
-                            className="peer sr-only"
-                          />
-                          <span className="h-5 w-10 rounded-full bg-surface-variant transition-colors peer-checked:bg-primary-fixed-dim peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-primary" />
-                          <span className="absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform peer-checked:translate-x-5" />
-                        </label>
-                      </div>
-                      {schedule.email && (
-                        <p className="mt-4 flex items-center gap-2 text-label-sm text-on-surface-variant">
-                          <Icon name="mail" className="text-[16px]" />
-                          {schedule.email}
-                        </p>
-                      )}
-                    </article>
-                  ))}
-                </div>
-                <div className="mt-8 rounded-2xl border border-primary/20 bg-primary-container/5 p-4">
-                  <div className="flex gap-3">
-                    <Icon name="info" className="text-primary" />
-                    <p className="text-label-sm text-on-primary-fixed-variant">
-                      Automated reports are delivered to encrypted government endpoints only.{' '}
-                      <button type="button" onClick={() => setNotice('Report delivery policy settings are not configured in this demo.')} className="font-bold underline">
-                        Manage Policy
-                      </button>
-                    </p>
-                  </div>
-                </div>
-              </div>
-            </section>
-          </div>
-        </div>
-      </main>
-
-      <nav
-        aria-label="Mobile admin navigation"
-        className="fixed bottom-0 z-50 flex w-full items-center justify-around border-t border-outline-variant/20 bg-surface px-2 pt-3 shadow-[0px_-4px_20px_rgba(0,0,0,0.05)] [padding-bottom:max(0.75rem,env(safe-area-inset-bottom))] lg:hidden"
-      >
-        {[
-          { label: 'Analytics', icon: 'analytics', href: '/admin' },
-          { label: 'Verify', icon: 'verified_user', href: '/admin/operator-verification' },
-          { label: 'Mod', icon: 'gavel', href: '/admin/content-moderation' },
-          { label: 'Reports', icon: 'description', href: '/admin/revenue-tracking' },
-        ].map((item) => {
-          const active = item.label === 'Reports';
-          return (
-            <a
-              key={item.label}
-              href={item.href}
-              aria-current={active ? 'page' : undefined}
-              className={`flex min-w-[64px] flex-col items-center justify-center rounded-xl px-4 py-1 transition-all active:scale-95 ${
-                active ? 'bg-primary-container font-bold text-on-primary-container' : 'text-on-surface-variant hover:bg-surface-variant'
+            <div
+              className={`grid border-b transition-[grid-template-rows] duration-500 ease-out-expo ${
+                isFilterOpen ? 'grid-rows-[1fr] border-outline-variant/60' : 'grid-rows-[0fr] border-transparent'
               }`}
             >
-              <Icon name={item.icon} filled={active} />
-              <span className="mt-0.5 text-[10px] uppercase tracking-tighter">{item.label}</span>
-            </a>
-          );
-        })}
-      </nav>
-    </div>
+              <div className="overflow-hidden">
+                <div className="flex flex-wrap items-center gap-2 px-5 py-3 sm:px-6">
+                  <span className="text-[12px] font-medium uppercase tracking-[0.1em] text-outline">Type</span>
+                  {['All types', ...reportTypes].map((type) => {
+                    const active = typeFilter === type;
+                    return (
+                      <button
+                        key={type}
+                        type="button"
+                        aria-pressed={active}
+                        tabIndex={isFilterOpen ? 0 : -1}
+                        onClick={() => setTypeFilter(type)}
+                        className={`press rounded-full border px-3 py-1 text-[12px] font-medium transition-colors ${
+                          active
+                            ? 'border-ink bg-ink text-white'
+                            : 'border-outline-variant text-on-surface-variant hover:border-on-surface/30 hover:text-on-surface'
+                        }`}
+                      >
+                        {type}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            {/* Desktop table */}
+            <div className="hidden md:block">
+              <table className="w-full text-left">
+                <thead>
+                  <tr className="border-b border-outline-variant/60">
+                    {['Report', 'Type', 'Date', 'Status', ''].map((label, i) => (
+                      <th
+                        key={label || 'actions'}
+                        scope="col"
+                        className={`px-6 py-3 text-[12px] font-medium uppercase tracking-[0.1em] text-outline ${i === 4 ? 'text-right' : ''}`}
+                      >
+                        {label || <span className="sr-only">Actions</span>}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-outline-variant/50">
+                  {filteredReports.map((report) => (
+                    <tr key={report.id} className="animate-fade-in transition-colors hover:bg-surface-container-low">
+                      <td className="px-6 py-4">
+                        <div className="flex items-center gap-3">
+                          {renderFormatBadge(report.format)}
+                          <div className="min-w-0">
+                            <p className="truncate text-[14px] font-medium text-on-surface">{report.name}</p>
+                            <p className="text-[12px] text-outline tabular">{report.size ?? 'Size pending'}</p>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="px-6 py-4 text-[13px] text-on-surface-variant">{report.type}</td>
+                      <td className="whitespace-nowrap px-6 py-4 text-[13px] text-on-surface-variant tabular">{report.date}</td>
+                      <td className="px-6 py-4">
+                        <AnalyticsPill tone={report.status === 'Ready' ? 'success' : 'warning'} pulse={report.status === 'Processing'}>
+                          {report.status}
+                        </AnalyticsPill>
+                      </td>
+                      <td className="px-6 py-4">
+                        <div className="flex items-center justify-end gap-1">
+                          {renderDownload(report)}
+                          {report.status === 'Ready' && (
+                            <button
+                              type="button"
+                              onClick={() => shareReport(report)}
+                              aria-label={`Copy ${report.name} name`}
+                              title="Copy report name"
+                              className="press flex h-9 w-9 items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface"
+                            >
+                              <Icon name="link" className="text-[19px]" />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Mobile cards */}
+            <ul className="divide-y divide-outline-variant/50 md:hidden">
+              {filteredReports.map((report) => (
+                <li key={report.id} className="flex items-center gap-3 px-4 py-4">
+                  {renderFormatBadge(report.format)}
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[14px] font-medium text-on-surface">{report.name}</p>
+                    <p className="truncate text-[12px] text-on-surface-variant">
+                      {report.type} · <span className="tabular">{report.date}</span>
+                    </p>
+                    <div className="mt-1.5">
+                      <AnalyticsPill tone={report.status === 'Ready' ? 'success' : 'warning'} pulse={report.status === 'Processing'}>
+                        {report.status}
+                      </AnalyticsPill>
+                    </div>
+                  </div>
+                  {report.status === 'Ready' && (
+                    <button
+                      type="button"
+                      onClick={() => shareReport(report)}
+                      aria-label={`Copy ${report.name} name`}
+                      className="press flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-on-surface-variant hover:bg-surface-container"
+                    >
+                      <Icon name="link" className="text-[19px]" />
+                    </button>
+                  )}
+                  {renderDownload(report, true)}
+                </li>
+              ))}
+            </ul>
+
+            {filteredReports.length === 0 && (
+              <div className="px-6 py-12 text-center">
+                <Icon name="search_off" className="text-[28px] text-outline" />
+                <p className="mt-2 text-[14px] text-on-surface-variant">No reports match your search.</p>
+              </div>
+            )}
+
+            <div className="flex items-center justify-between gap-3 border-t border-outline-variant/60 px-5 py-3.5 text-[13px] text-on-surface-variant sm:px-6">
+              <span className="tabular">
+                Showing {filteredReports.length} of {reports.length} reports
+              </span>
+              <button
+                type="button"
+                onClick={() => setReports(initialReports)}
+                disabled={reports.length === initialReports.length}
+                className={`${analyticsButton.ghost} disabled:cursor-not-allowed disabled:opacity-40`}
+              >
+                <Icon name="restart_alt" className="text-[16px]" />
+                Reset demo data
+              </button>
+            </div>
+          </div>
+        </section>
+
+        {/* Schedules */}
+        <section aria-labelledby="scheduled-title" className="xl:col-span-1">
+          <div className="h-full rounded-2xl border border-outline-variant/70 bg-surface-container-lowest">
+            <div className="flex items-center justify-between border-b border-outline-variant/60 px-5 py-4 sm:px-6">
+              <div>
+                <h2 id="scheduled-title" className="text-[15px] font-semibold text-on-surface">Scheduled delivery</h2>
+                <p className="text-[13px] text-on-surface-variant">
+                  {schedules.filter((s) => s.enabled).length} of {schedules.length} active
+                </p>
+              </div>
+              <button type="button" onClick={addSchedule} aria-label="Add scheduled report" className={analyticsButton.icon}>
+                <Icon name="add" className="text-[18px]" />
+              </button>
+            </div>
+            <ul className="divide-y divide-outline-variant/50">
+              {schedules.map((schedule) => (
+                <li
+                  key={schedule.id}
+                  className={`flex items-start gap-3 px-5 py-4 transition-opacity duration-300 sm:px-6 ${schedule.enabled ? '' : 'opacity-60'}`}
+                >
+                  <Icon
+                    name={schedule.name.includes('Weekly') ? 'update' : schedule.name.includes('Heritage') ? 'history' : 'calendar_month'}
+                    className="mt-0.5 text-[20px] text-outline"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[14px] font-medium text-on-surface">{schedule.name}</p>
+                    <p className="text-[12px] text-on-surface-variant">{schedule.cadence}</p>
+                    {schedule.email ? (
+                      <p className="mt-1 flex items-center gap-1 truncate text-[12px] text-outline">
+                        <Icon name="mail" className="text-[14px]" />
+                        {schedule.email}
+                      </p>
+                    ) : (
+                      <p className="mt-1 text-[12px] italic text-outline">No recipients yet</p>
+                    )}
+                  </div>
+                  <AnalyticsSwitch
+                    checked={schedule.enabled}
+                    onChange={() => toggleSchedule(schedule.id)}
+                    label={`Enable ${schedule.name}`}
+                  />
+                </li>
+              ))}
+            </ul>
+            <div className="m-5 flex gap-3 rounded-xl bg-surface-container-low p-4 sm:m-6">
+              <Icon name="lock" className="text-[18px] text-primary" />
+              <p className="text-[13px] leading-relaxed text-on-surface-variant">
+                Automated reports are delivered to encrypted government endpoints only.{' '}
+                <button
+                  type="button"
+                  onClick={() => push('Report delivery policy settings are not configured in this demo.', 'info')}
+                  className="font-medium text-primary link-underline"
+                >
+                  Manage policy
+                </button>
+              </p>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <AnalyticsToastViewport toasts={toasts} dismiss={dismiss} />
+    </PortalShell>
   );
 }

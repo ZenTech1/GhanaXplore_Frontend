@@ -1,7 +1,9 @@
 // Thin typed fetch wrapper. Swap the base URL via env, keep one place
 // that knows about auth headers, error shapes, and JSON parsing.
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? 'http://localhost:8000/api';
+const API_BASE_URL = (
+  process.env.NEXT_PUBLIC_API_BASE_URL ?? 'https://ghanxplore-server.onrender.com/api/v1'
+).replace(/\/+$/, '');
 
 export class ApiError extends Error {
   status: number;
@@ -11,6 +13,27 @@ export class ApiError extends Error {
     this.status = status;
     this.body = body;
   }
+}
+
+export function getApiErrorMessage(error: unknown, fallback: string): string {
+  if (!(error instanceof ApiError)) {
+    return error instanceof Error ? error.message : fallback;
+  }
+
+  if (typeof error.body === 'string') return error.body;
+  if (error.body && typeof error.body === 'object') {
+    const body = error.body as { detail?: unknown; message?: unknown; errors?: unknown };
+    if (typeof body.detail === 'string') return body.detail;
+    if (typeof body.message === 'string') return body.message;
+    if (Array.isArray(body.errors)) {
+      const details = body.errors
+        .map((item) => item && typeof item === 'object' && 'detail' in item ? item.detail : null)
+        .filter((detail): detail is string => typeof detail === 'string');
+      if (details.length) return details.join(' ');
+    }
+  }
+
+  return fallback;
 }
 
 interface RequestOptions extends RequestInit {
@@ -47,8 +70,10 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
 export const apiClient = {
   get: <T>(path: string, options?: RequestOptions) => request<T>(path, { ...options, method: 'GET' }),
   post: <T>(path: string, body?: unknown, options?: RequestOptions) =>
-    request<T>(path, { ...options, method: 'POST', body: body ? JSON.stringify(body) : undefined }),
+    request<T>(path, { ...options, method: 'POST', body: body !== undefined ? JSON.stringify(body) : undefined }),
+  put: <T>(path: string, body?: unknown, options?: RequestOptions) =>
+    request<T>(path, { ...options, method: 'PUT', body: body !== undefined ? JSON.stringify(body) : undefined }),
   patch: <T>(path: string, body?: unknown, options?: RequestOptions) =>
-    request<T>(path, { ...options, method: 'PATCH', body: body ? JSON.stringify(body) : undefined }),
+    request<T>(path, { ...options, method: 'PATCH', body: body !== undefined ? JSON.stringify(body) : undefined }),
   delete: <T>(path: string, options?: RequestOptions) => request<T>(path, { ...options, method: 'DELETE' }),
 };

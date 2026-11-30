@@ -1,38 +1,229 @@
 'use client';
 
 import Link from 'next/link';
-import { useMemo, useState } from 'react';
-import { operatorBookings, type BookingStatus } from '@/components/operator/operatorBookingData';
+import { useRouter } from 'next/navigation';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { PageHeading, PortalShell } from '@/components/portal/PortalShell';
+import { CountUp } from '@/components/ui/CountUp';
+import {
+  BOOKING_STATUSES,
+  DEMO_TODAY,
+  bookingStatusTone,
+  operatorBookings,
+  type Booking,
+  type BookingStatus,
+} from '@/components/operator/operatorBookingData';
+import { getAccessToken } from '@/lib/auth/session';
+import { getApiErrorMessage } from '@/lib/api/client';
+import { operatorApi, type ManagedBooking } from '@/lib/api/operator';
 
-const statusStyles: Record<BookingStatus, string> = {
-  Confirmed: 'bg-primary/10 text-primary',
-  Pending: 'bg-secondary-container text-on-secondary-container',
-  'Checked In': 'bg-surface-container-highest text-on-surface-variant',
-  Completed: 'bg-surface-container-highest text-on-surface-variant',
-  Cancelled: 'bg-error-container text-on-error-container',
-};
+/* ------------------------------------------------------------------ */
+/*  Helpers                                                            */
+/* ------------------------------------------------------------------ */
 
-function Icon({ name, className = '' }: { name: string; className?: string }) {
-  return <span aria-hidden="true" className={`material-symbols-outlined ${className}`}>{name}</span>;
+type StatusFilter = 'All' | BookingStatus;
+type DateFilter = 'any' | 'today' | 'yesterday' | 'week';
+
+const PAGE_SIZE = 4;
+
+const DATE_OPTIONS: { value: DateFilter; label: string }[] = [
+  { value: 'any', label: 'Any date' },
+  { value: 'today', label: 'Today · 24 Oct' },
+  { value: 'yesterday', label: 'Yesterday · 23 Oct' },
+  { value: 'week', label: 'Last 7 days' },
+];
+
+function Icon({ name, className = '', filled = false }: { name: string; className?: string; filled?: boolean }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={`material-symbols-outlined ${className}`}
+      style={filled ? { fontVariationSettings: "'FILL' 1" } : undefined}
+    >
+      {name}
+    </span>
+  );
 }
 
 function formatDate(date: string, options?: Intl.DateTimeFormatOptions) {
-  return new Intl.DateTimeFormat('en', options ?? { month: 'short', day: 'numeric', year: 'numeric' })
-    .format(new Date(`${date}T12:00:00`));
+  return new Intl.DateTimeFormat('en-GB', options ?? { weekday: 'short', day: 'numeric', month: 'short' }).format(
+    new Date(`${date}T12:00:00`),
+  );
+}
+
+function formatTime(time: string) {
+  const [h, m] = time.split(':').map(Number);
+  const suffix = h >= 12 ? 'PM' : 'AM';
+  return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${suffix}`;
 }
 
 function formatAmount(amount: number) {
-  return `GHS ${amount.toLocaleString('en-GH', { minimumFractionDigits: 2 })}`;
+  return `₵${amount.toLocaleString('en-GH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
+function daysBefore(date: string, reference = DEMO_TODAY) {
+  return Math.round((new Date(`${reference}T12:00:00`).getTime() - new Date(`${date}T12:00:00`).getTime()) / 86_400_000);
+}
+
+function matchesDate(booking: Booking, filter: DateFilter) {
+  const diff = daysBefore(booking.date);
+  if (filter === 'today') return diff === 0;
+  if (filter === 'yesterday') return diff === 1;
+  if (filter === 'week') return diff >= 0 && diff < 7;
+  return true;
+}
+
+function StatusPill({ status }: { status: BookingStatus }) {
+  const tone = bookingStatusTone[status];
+  return (
+    <span className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-[12px] font-medium ${tone.pill}`}>
+      <span className={`h-1.5 w-1.5 rounded-full ${tone.dot}`} />
+      {status}
+    </span>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/*  Toast                                                              */
+/* ------------------------------------------------------------------ */
+
+function useToast() {
+  const [toast, setToast] = useState<{ id: number; message: string } | null>(null);
+  const show = useCallback((message: string) => setToast({ id: Date.now(), message }), []);
+  const dismiss = useCallback(() => setToast(null), []);
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), 3800);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+  return { toast, show, dismiss };
+}
+
+function Toast({ toast, onDismiss }: { toast: { id: number; message: string } | null; onDismiss: () => void }) {
+  return (
+    <div
+      aria-live="polite"
+      className="pointer-events-none fixed inset-x-0 bottom-4 z-[80] flex justify-center px-4 sm:bottom-6 sm:left-auto sm:right-6 sm:justify-end"
+    >
+      {toast && (
+        <div
+          key={toast.id}
+          role="status"
+          className="pointer-events-auto flex w-full max-w-sm animate-slide-in-right items-center gap-3 rounded-xl bg-ink py-3 pl-4 pr-2 text-[14px] text-white shadow-lift"
+        >
+          <Icon name="check_circle" filled className="text-[20px] text-secondary-container" />
+          <span className="flex-1">{toast.message}</span>
+          <button
+            type="button"
+            onClick={onDismiss}
+            aria-label="Dismiss notification"
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-white/60 transition-colors hover:bg-white/10 hover:text-white"
+          >
+            <Icon name="close" className="text-[18px]" />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/*  Segmented filter with sliding indicator                            */
+/* ------------------------------------------------------------------ */
+
+function SegmentedFilter<T extends string>({
+  label,
+  options,
+  value,
+  onChange,
+}: {
+  label: string;
+  options: { value: T; label: string; count?: number }[];
+  value: T;
+  onChange: (value: T) => void;
+}) {
+  const listRef = useRef<HTMLDivElement>(null);
+  const [indicator, setIndicator] = useState<{ left: number; width: number } | null>(null);
+
+  const measure = useCallback(() => {
+    const list = listRef.current;
+    if (!list) return;
+    const active = Array.from(list.querySelectorAll<HTMLButtonElement>('button[data-value]')).find(
+      (button) => button.dataset.value === value,
+    );
+    if (active) setIndicator({ left: active.offsetLeft, width: active.offsetWidth });
+  }, [value]);
+
+  useEffect(() => {
+    measure();
+    window.addEventListener('resize', measure);
+    document.fonts?.ready.then(measure).catch(() => undefined);
+    return () => window.removeEventListener('resize', measure);
+  }, [measure, options]);
+
+  return (
+    <div className="hide-scrollbar -mx-1 overflow-x-auto px-1">
+      <div
+        ref={listRef}
+        role="group"
+        aria-label={label}
+        className="relative inline-flex min-w-max items-center gap-0.5 rounded-xl bg-surface-container p-1"
+      >
+        {indicator && (
+          <span
+            aria-hidden="true"
+            className="absolute bottom-1 top-1 rounded-lg bg-surface-container-lowest shadow-soft transition-[left,width] duration-500 ease-out-expo"
+            style={{ left: indicator.left, width: indicator.width }}
+          />
+        )}
+        {options.map((option) => {
+          const active = option.value === value;
+          return (
+            <button
+              key={option.value}
+              type="button"
+              data-value={option.value}
+              aria-pressed={active}
+              onClick={() => onChange(option.value)}
+              className={`relative z-10 flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[13px] font-medium transition-colors duration-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${
+                active ? 'text-on-surface' : 'text-on-surface-variant hover:text-on-surface'
+              }`}
+            >
+              {option.label}
+              {option.count !== undefined && (
+                <span
+                  className={`tabular rounded-md px-1.5 text-[11px] transition-colors ${
+                    active ? 'bg-primary/10 text-primary' : 'bg-surface-container-high text-outline'
+                  }`}
+                >
+                  {option.count}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/*  Page                                                               */
+/* ------------------------------------------------------------------ */
+
 export function OperatorBookings() {
+  const router = useRouter();
   const [query, setQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState('All statuses');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('All');
   const [attractionFilter, setAttractionFilter] = useState('All attractions');
-  const [notice, setNotice] = useState('');
+  const [dateFilter, setDateFilter] = useState<DateFilter>('any');
+  const [page, setPage] = useState(0);
+  const { toast, show, dismiss } = useToast();
 
   const attractions = useMemo(() => [...new Set(operatorBookings.map((booking) => booking.attraction))], []);
-  const filteredBookings = useMemo(() => {
+
+  /* Everything except the status filter — used for segment counts. */
+  const baseFiltered = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
     return operatorBookings.filter((booking) => {
       const matchesQuery =
@@ -43,15 +234,47 @@ export function OperatorBookings() {
           .includes(normalizedQuery);
       return (
         matchesQuery &&
-        (statusFilter === 'All statuses' || booking.status === statusFilter) &&
-        (attractionFilter === 'All attractions' || booking.attraction === attractionFilter)
+        (attractionFilter === 'All attractions' || booking.attraction === attractionFilter) &&
+        matchesDate(booking, dateFilter)
       );
     });
-  }, [attractionFilter, query, statusFilter]);
+  }, [attractionFilter, dateFilter, query]);
+
+  const filteredBookings = useMemo(
+    () => baseFiltered.filter((booking) => statusFilter === 'All' || booking.status === statusFilter),
+    [baseFiltered, statusFilter],
+  );
+
+  useEffect(() => setPage(0), [query, statusFilter, attractionFilter, dateFilter]);
+
+  const pageCount = Math.max(1, Math.ceil(filteredBookings.length / PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount - 1);
+  const pageItems = filteredBookings.slice(currentPage * PAGE_SIZE, currentPage * PAGE_SIZE + PAGE_SIZE);
+  const rangeStart = filteredBookings.length ? currentPage * PAGE_SIZE + 1 : 0;
+  const rangeEnd = currentPage * PAGE_SIZE + pageItems.length;
+
+  const statusOptions = useMemo(
+    () => [
+      { value: 'All' as StatusFilter, label: 'All', count: baseFiltered.length },
+      ...BOOKING_STATUSES.map((status) => ({
+        value: status as StatusFilter,
+        label: status,
+        count: baseFiltered.filter((booking) => booking.status === status).length,
+      })),
+    ],
+    [baseFiltered],
+  );
+
   const pendingCount = operatorBookings.filter((booking) => booking.status === 'Pending').length;
-  const arrivingToday = operatorBookings.filter(
-    (booking) => booking.date === '2024-10-24' && booking.status !== 'Cancelled',
-  ).length;
+  const todaysBookings = operatorBookings
+    .filter((booking) => booking.date === DEMO_TODAY && booking.status !== 'Cancelled')
+    .sort((a, b) => a.time.localeCompare(b.time));
+  const arrivingToday = todaysBookings.length;
+  const viewRevenue = filteredBookings
+    .filter((booking) => booking.status !== 'Cancelled')
+    .reduce((total, booking) => total + booking.amount, 0);
+  const filtersActive =
+    query.trim() !== '' || statusFilter !== 'All' || attractionFilter !== 'All attractions' || dateFilter !== 'any';
 
   function exportBookings() {
     const columns = ['Booking ID', 'Guest', 'Email', 'Attraction', 'Experience', 'Date', 'Time', 'Guests', 'Amount (GHS)', 'Status'];
@@ -75,239 +298,254 @@ export function OperatorBookings() {
     link.href = url;
     link.download = 'ghanaxplore-bookings.csv';
     link.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 0);
+    show(`Exported ${filteredBookings.length} booking${filteredBookings.length === 1 ? '' : 's'} to CSV.`);
   }
 
   function clearFilters() {
     setQuery('');
-    setStatusFilter('All statuses');
+    setStatusFilter('All');
     setAttractionFilter('All attractions');
+    setDateFilter('any');
   }
 
+  const openBooking = (id: string) => router.push(`/operator/bookings/${id}`);
+
+  const stats = [
+    {
+      label: 'Reservations',
+      value: <CountUp value={1428} />,
+      note: 'Season to date',
+    },
+    {
+      label: 'Arriving today',
+      value: <CountUp value={arrivingToday} />,
+      note: todaysBookings[0] ? `First slot ${formatTime(todaysBookings[0].time)}` : 'No arrivals',
+      live: true,
+    },
+    {
+      label: 'Awaiting confirmation',
+      value: <CountUp value={pendingCount} />,
+      note: 'Reply within 24 hours',
+      highlight: pendingCount > 0,
+    },
+    {
+      label: filtersActive ? 'Revenue in view' : 'Revenue, all bookings',
+      value: <span className="tabular">{formatAmount(viewRevenue).replace(/\.00$/, '')}</span>,
+      note: 'Excludes cancellations',
+    },
+  ];
+
   return (
-    <div className="min-h-screen bg-background text-on-surface">
-      <aside className="fixed inset-y-0 left-0 z-40 hidden w-64 flex-col border-r border-outline-variant/20 bg-surface-container-low p-4 lg:flex">
-        <Link href="/dashboard" className="mb-8 px-3 py-4 font-headline-md text-headline-md font-bold text-primary">
-          GhanaXplore
-        </Link>
-        <nav aria-label="Operator navigation" className="flex flex-col gap-1">
-          {[
-            { label: 'Dashboard', icon: 'dashboard', href: '/dashboard' },
-            { label: 'Attractions', icon: 'landscape', href: '/operator/attractions' },
-            { label: 'Bookings', icon: 'calendar_month', href: '/operator/bookings' },
-            { label: 'Analytics', icon: 'analytics', href: '/operator/analytics' },
-            { label: 'Settings', icon: 'settings', href: '/operator/settings' },
-          ].map((item) => {
-            const active = item.label === 'Bookings';
-            return (
-              <Link
-                key={item.label}
-                href={item.href}
-                aria-current={active ? 'page' : undefined}
-                className={`flex items-center gap-4 rounded-xl px-4 py-3 transition-colors ${
-                  active
-                    ? 'bg-primary-container font-bold text-on-primary-container'
-                    : 'text-on-surface-variant hover:bg-surface-container-high'
-                }`}
-              >
-                <Icon name={item.icon} />
-                <span className="font-label-lg">{item.label}</span>
-              </Link>
-            );
-          })}
-        </nav>
-        <div className="mt-auto border-t border-outline-variant/20 p-3">
-          <p className="font-label-lg font-bold">Kwame Mensah</p>
-          <p className="text-xs text-on-surface-variant">Labadi Beach Resort</p>
-        </div>
-      </aside>
+    <PortalShell portal="operator" breadcrumbs={[{ label: 'Bookings' }]}>
+      <PageHeading
+        eyebrow="Reservations"
+        title="Bookings"
+        description="Every guest heading to your sites this season — confirm pending requests, check people in, and keep an eye on today's arrivals."
+        actions={
+          <>
+            <button
+              type="button"
+              onClick={exportBookings}
+              className="press flex items-center gap-2 rounded-xl border border-outline-variant bg-surface-container-lowest px-4 py-2.5 text-[14px] font-medium text-on-surface transition-colors hover:border-on-surface/30"
+            >
+              <Icon name="download" className="text-[18px]" />
+              Export
+            </button>
+            <button
+              type="button"
+              onClick={() => show('Manual booking creation is not connected in this demo.')}
+              className="press group flex items-center gap-2 rounded-xl bg-ink px-4 py-2.5 text-[14px] font-medium text-white transition-colors hover:bg-primary"
+            >
+              <Icon name="add" className="text-[18px] transition-transform duration-300 group-hover:rotate-90" />
+              New booking
+            </button>
+          </>
+        }
+      />
 
-      <header className="fixed inset-x-0 top-0 z-30 flex h-16 items-center justify-between border-b border-outline-variant/20 bg-surface/90 px-4 backdrop-blur-xl lg:left-64 lg:h-20 lg:px-8">
-        <Link href="/dashboard" className="font-headline-md text-headline-md font-bold text-primary lg:hidden">
-          GhanaXplore
-        </Link>
-        <div className="hidden w-full max-w-sm items-center gap-3 rounded-full bg-surface-container px-5 py-3 lg:flex">
-          <Icon name="search" className="text-on-surface-variant" />
-          <input
-            aria-label="Search bookings"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search bookings or attractions..."
-            className="w-full bg-transparent text-label-lg outline-none placeholder:text-on-surface-variant/60"
-          />
-        </div>
-        <button
-          type="button"
-          aria-label="Notifications"
-          onClick={() => setNotice('You are all caught up on notifications.')}
-          className="ml-auto rounded-full p-2 text-on-surface-variant hover:bg-surface-container-high hover:text-primary"
-        >
-          <Icon name="notifications" />
-        </button>
-        <div className="ml-4 hidden items-center gap-3 border-l border-outline-variant/30 pl-5 lg:flex">
-          <div className="text-right">
-            <p className="font-label-lg leading-tight">Kwame Mensah</p>
-            <p className="text-label-sm text-on-surface-variant">Port Authority</p>
+      {/* Stat strip */}
+      <section
+        aria-label="Booking summary"
+        className="stagger mb-8 grid grid-cols-2 overflow-hidden rounded-2xl border border-outline-variant/75 bg-surface-container-lowest shadow-soft lg:grid-cols-4"
+      >
+        {stats.map((stat, index) => (
+          <div
+            key={stat.label}
+            style={{ ['--i' as string]: index }}
+            className={`relative p-4 sm:p-5 ${index % 2 === 1 ? 'border-l border-outline-variant/60' : ''} ${
+              index >= 2 ? 'border-t border-outline-variant/60 lg:border-t-0' : ''
+            } ${index === 2 ? 'lg:border-l' : ''}`}
+          >
+            <p className="flex items-center gap-1.5 text-[12px] font-medium text-on-surface-variant sm:text-[13px]">
+              {stat.live && (
+                <span className="relative flex h-1.5 w-1.5">
+                  <span className="absolute inset-0 animate-ping rounded-full bg-ocean/60" />
+                  <span className="relative h-1.5 w-1.5 rounded-full bg-ocean" />
+                </span>
+              )}
+              {stat.highlight && <span className="h-1.5 w-1.5 rounded-full bg-sunset" />}
+              {stat.label}
+            </p>
+            <p className="mt-2 font-display text-[26px] font-medium leading-none tracking-tight text-on-surface sm:text-[32px]">
+              {stat.value}
+            </p>
+            <p className="mt-2 text-[12px] text-outline">{stat.note}</p>
           </div>
-          <span className="flex h-10 w-10 items-center justify-center rounded-full bg-primary text-on-primary">
-            <Icon name="person" />
-          </span>
+        ))}
+      </section>
+
+      {/* Toolbar */}
+      <section aria-label="Search and filter bookings" className="mb-4 flex flex-col gap-3 animate-fade-up" style={{ animationDelay: '120ms' }}>
+        <div className="flex flex-col gap-2.5 md:flex-row md:items-center">
+          <label className="group relative flex-1">
+            <span className="sr-only">Search by guest, booking ID, email or attraction</span>
+            <Icon
+              name="search"
+              className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[20px] text-outline transition-colors group-focus-within:text-primary"
+            />
+            <input
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Search guest, booking ID or email"
+              className="w-full rounded-xl border border-outline-variant bg-surface-container-lowest py-2.5 pl-11 pr-4 text-[14px] transition placeholder:text-outline focus:border-primary focus:outline-none focus:ring-4 focus:ring-primary/10"
+            />
+          </label>
+          <div className="grid grid-cols-2 gap-2.5 md:flex">
+            <label className="relative">
+              <span className="sr-only">Filter by attraction</span>
+              <Icon name="landscape" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[18px] text-outline" />
+              <select
+                value={attractionFilter}
+                onChange={(event) => setAttractionFilter(event.target.value)}
+                className="w-full appearance-none truncate rounded-xl border border-outline-variant bg-surface-container-lowest py-2.5 pl-9 pr-8 text-[14px] transition focus:border-primary focus:outline-none focus:ring-4 focus:ring-primary/10 md:w-52"
+              >
+                <option>All attractions</option>
+                {attractions.map((attraction) => (
+                  <option key={attraction}>{attraction}</option>
+                ))}
+              </select>
+              <Icon name="expand_more" className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[18px] text-outline" />
+            </label>
+            <label className="relative">
+              <span className="sr-only">Filter by visit date</span>
+              <Icon name="calendar_today" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[18px] text-outline" />
+              <select
+                value={dateFilter}
+                onChange={(event) => setDateFilter(event.target.value as DateFilter)}
+                className="w-full appearance-none rounded-xl border border-outline-variant bg-surface-container-lowest py-2.5 pl-9 pr-8 text-[14px] transition focus:border-primary focus:outline-none focus:ring-4 focus:ring-primary/10 md:w-48"
+              >
+                {DATE_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+              <Icon name="expand_more" className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[18px] text-outline" />
+            </label>
+          </div>
         </div>
-      </header>
-
-      <main className="min-h-screen pb-28 pt-16 lg:ml-64 lg:pb-10 lg:pt-20">
-        <div className="mx-auto max-w-[1600px] px-4 py-6 sm:px-6 lg:px-8 lg:py-10">
-          {notice && (
-            <div role="status" className="mb-5 flex items-center justify-between rounded-xl bg-primary/5 px-4 py-3 text-sm text-primary">
-              {notice}
-              <button type="button" aria-label="Dismiss notification" onClick={() => setNotice('')}>
-                <Icon name="close" />
-              </button>
-            </div>
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <SegmentedFilter label="Filter by status" options={statusOptions} value={statusFilter} onChange={setStatusFilter} />
+          {filtersActive && (
+            <button
+              type="button"
+              onClick={clearFilters}
+              className="flex items-center gap-1 self-start text-[13px] font-medium text-primary animate-fade-in hover:text-primary-container sm:self-auto"
+            >
+              <Icon name="close" className="text-[16px]" />
+              Clear filters
+            </button>
           )}
+        </div>
+      </section>
 
-          <section aria-labelledby="bookings-title" className="mb-6 space-y-5 lg:mb-8 lg:space-y-8">
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-              <div>
-                <p className="mb-1 text-label-sm font-bold uppercase tracking-widest text-primary">Operator Console</p>
-                <h1 id="bookings-title" className="font-display-lg-mobile text-display-lg-mobile text-on-surface sm:text-[44px] sm:leading-tight">
-                  Booking Management
-                </h1>
-              </div>
-              <div className="flex gap-3">
-                <button
-                  type="button"
-                  onClick={() => setNotice('Manual booking creation is not connected in this demo.')}
-                  className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-primary px-4 py-3 font-label-lg text-on-primary shadow-sm transition-colors hover:bg-primary/90 sm:flex-none sm:px-5"
-                >
-                  <Icon name="add" className="text-xl" />
-                  Create Manual Booking
-                </button>
-                <button
-                  type="button"
-                  aria-label="Export bookings as CSV"
-                  onClick={exportBookings}
-                  className="hidden rounded-xl bg-surface-container px-3 py-3 text-on-surface-variant hover:bg-surface-container-high sm:block"
-                >
-                  <Icon name="download" />
-                </button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-5">
-              <article className="rounded-2xl bg-surface-container-low p-4 sm:rounded-3xl sm:p-6">
-                <p className="text-xs font-semibold text-on-surface-variant sm:text-label-lg">Total Reservations</p>
-                <p className="mt-2 font-headline-md text-2xl text-on-surface sm:text-display-lg">1,428</p>
-              </article>
-              <article className="rounded-2xl bg-primary-container p-4 text-on-primary-container sm:rounded-3xl sm:p-6">
-                <p className="text-xs font-semibold text-on-primary-container/80 sm:text-label-lg">Arriving Today</p>
-                <div className="mt-2 flex items-center gap-2">
-                  <p className="font-headline-md text-2xl sm:text-display-lg">{arrivingToday}</p>
-                  <span className="rounded bg-on-primary-container/10 px-2 py-1 text-[10px] font-bold uppercase">Live now</span>
-                </div>
-              </article>
-              <article className="col-span-2 rounded-2xl border border-secondary/20 bg-secondary-container p-4 text-on-secondary-container sm:col-span-1 sm:rounded-3xl sm:p-6">
-                <p className="text-xs font-semibold text-on-secondary-container/80 sm:text-label-lg">Pending Confirmation</p>
-                <p className="mt-2 font-headline-md text-2xl sm:text-display-lg">{String(pendingCount).padStart(2, '0')}</p>
-              </article>
-            </div>
-          </section>
-
-          <section aria-label="Search and filter bookings" className="mb-5 rounded-2xl bg-surface-container-lowest p-3 shadow-sm sm:p-4">
-            <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
-              <div className="flex h-12 items-center gap-3 rounded-xl bg-surface-container-low px-4 lg:flex-1">
-                <Icon name="search" className="text-on-surface-variant" />
-                <input
-                  aria-label="Search by guest, booking ID, or email"
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  placeholder="Search by Guest Name, Booking ID, or Email..."
-                  className="w-full bg-transparent text-body-md outline-none placeholder:text-on-surface-variant/60"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-2 lg:flex">
-                <label className="sr-only" htmlFor="booking-attraction">Attraction</label>
-                <select
-                  id="booking-attraction"
-                  value={attractionFilter}
-                  onChange={(event) => setAttractionFilter(event.target.value)}
-                  className="min-w-0 rounded-lg bg-surface-container px-3 py-3 text-sm text-on-surface-variant outline-none focus:ring-2 focus:ring-primary/30"
-                >
-                  <option>All attractions</option>
-                  {attractions.map((attraction) => <option key={attraction}>{attraction}</option>)}
-                </select>
-                <label className="sr-only" htmlFor="booking-status">Status</label>
-                <select
-                  id="booking-status"
-                  value={statusFilter}
-                  onChange={(event) => setStatusFilter(event.target.value)}
-                  className="rounded-lg bg-surface-container px-3 py-3 text-sm text-on-surface-variant outline-none focus:ring-2 focus:ring-primary/30"
-                >
-                  <option>All statuses</option>
-                  {(['Confirmed', 'Pending', 'Checked In', 'Completed', 'Cancelled'] as BookingStatus[]).map((status) => (
-                    <option key={status}>{status}</option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  onClick={clearFilters}
-                  className="col-span-2 px-2 py-2 text-left text-sm font-semibold text-primary hover:underline lg:col-span-1"
-                >
-                  Clear filters
-                </button>
-              </div>
-            </div>
-          </section>
-
-          <section aria-label="Booking results" className="overflow-hidden rounded-2xl border border-outline-variant/10 bg-surface-container-lowest shadow-sm sm:rounded-3xl">
-            <div className="hidden overflow-x-auto lg:block">
-              <table className="w-full min-w-[900px] border-collapse text-left">
-                <thead className="bg-surface-container-low">
-                  <tr>
-                    {['Guest', 'Attraction', 'Date & Time', 'Guests', 'Amount', 'Status', ''].map((heading) => (
-                      <th key={heading} scope="col" className="px-5 py-4 text-xs font-bold uppercase tracking-wider text-on-surface-variant lg:px-6">
-                        {heading || <span className="sr-only">Actions</span>}
+      {/* Results */}
+      <section
+        aria-label="Booking results"
+        className="overflow-hidden rounded-2xl border border-outline-variant/70 bg-surface-container-lowest animate-fade-up"
+        style={{ animationDelay: '180ms' }}
+      >
+        {filteredBookings.length > 0 ? (
+          <>
+            {/* Desktop table */}
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full min-w-[760px] border-collapse text-left">
+                <thead>
+                  <tr className="border-b border-outline-variant/60">
+                    {['Guest', 'Experience', 'Visit', 'Party', 'Amount', 'Status'].map((heading) => (
+                      <th
+                        key={heading}
+                        scope="col"
+                        className={`px-5 py-3 text-[11px] font-semibold uppercase tracking-[0.08em] text-outline ${
+                          heading === 'Amount' ? 'text-right' : ''
+                        }`}
+                      >
+                        {heading}
                       </th>
                     ))}
+                    <th scope="col" className="w-10 px-3">
+                      <span className="sr-only">Open</span>
+                    </th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-outline-variant/20">
-                  {filteredBookings.map((booking) => (
-                    <tr key={booking.id} className="transition-colors hover:bg-surface">
-                      <td className="px-5 py-4 lg:px-6">
+                <tbody key={`${statusFilter}-${currentPage}-${dateFilter}-${attractionFilter}`} className="stagger">
+                  {pageItems.map((booking, index) => (
+                    <tr
+                      key={booking.id}
+                      onClick={() => openBooking(booking.id)}
+                      style={{ ['--i' as string]: index }}
+                      className="group cursor-pointer border-b border-outline-variant/40 transition-colors last:border-b-0 hover:bg-surface-container-low"
+                    >
+                      <td className="px-5 py-3.5">
                         <div className="flex items-center gap-3">
-                          <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-bold ${booking.avatarClass}`}>{booking.initials}</span>
+                          <span
+                            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[12px] font-semibold ${booking.avatarClass}`}
+                          >
+                            {booking.initials}
+                          </span>
                           <div className="min-w-0">
-                            <p className="truncate font-label-lg">{booking.guest}</p>
-                            <p className="text-xs text-on-surface-variant">#{booking.id}</p>
+                            <Link
+                              href={`/operator/bookings/${booking.id}`}
+                              onClick={(event) => event.stopPropagation()}
+                              className="block truncate text-[14px] font-medium text-on-surface focus-visible:underline focus-visible:outline-none"
+                            >
+                              {booking.guest}
+                            </Link>
+                            <p className="tabular text-[12px] text-outline">{booking.id}</p>
                           </div>
                         </div>
                       </td>
-                      <td className="px-5 py-4 lg:px-6">
-                        <p>{booking.attraction}</p>
-                        <p className="text-xs text-primary">{booking.experience}</p>
+                      <td className="px-5 py-3.5">
+                        <p className="text-[14px] text-on-surface">{booking.experience}</p>
+                        <p className="text-[12px] text-on-surface-variant">{booking.attraction}</p>
                       </td>
-                      <td className="px-5 py-4">
-                        <p>{formatDate(booking.date)}</p>
-                        <p className="text-xs text-on-surface-variant">{booking.time}</p>
+                      <td className="whitespace-nowrap px-5 py-3.5">
+                        <p className="text-[14px] text-on-surface">
+                          {booking.date === DEMO_TODAY ? 'Today' : formatDate(booking.date)}
+                        </p>
+                        <p className="tabular text-[12px] text-on-surface-variant">{formatTime(booking.time)}</p>
                       </td>
-                      <td className="px-5 py-4 text-center">
-                        <p>{booking.guests}</p>
-                        <p className="text-xs text-on-surface-variant">{booking.guestBreakdown}</p>
+                      <td className="px-5 py-3.5">
+                        <p className="tabular text-[14px] text-on-surface">{booking.guests}</p>
+                        <p className="text-[12px] text-on-surface-variant">{booking.guestBreakdown}</p>
                       </td>
-                      <td className="whitespace-nowrap px-5 py-4 font-semibold">{formatAmount(booking.amount)}</td>
-                      <td className="px-5 py-4">
-                        <span className={`inline-flex whitespace-nowrap rounded-full px-3 py-1 text-xs font-semibold ${statusStyles[booking.status]}`}>
-                          {booking.status}
-                        </span>
+                      <td
+                        className={`tabular whitespace-nowrap px-5 py-3.5 text-right text-[14px] font-medium ${
+                          booking.status === 'Cancelled' ? 'text-outline line-through decoration-outline/50' : 'text-on-surface'
+                        }`}
+                      >
+                        {formatAmount(booking.amount)}
                       </td>
-                      <td className="px-5 py-4 text-right">
-                        <Link
-                          href={`/operator/bookings/${booking.id}`}
-                          className="rounded-lg bg-surface-container-high px-4 py-2 text-sm font-semibold hover:bg-outline-variant/30"
-                        >
-                          Details
-                        </Link>
+                      <td className="px-5 py-3.5">
+                        <StatusPill status={booking.status} />
+                      </td>
+                      <td className="px-3 py-3.5 text-right">
+                        <Icon
+                          name="chevron_right"
+                          className="text-[20px] text-outline-variant transition-all duration-300 group-hover:translate-x-0.5 group-hover:text-on-surface"
+                        />
                       </td>
                     </tr>
                   ))}
@@ -315,89 +553,117 @@ export function OperatorBookings() {
               </table>
             </div>
 
-            <div className="space-y-3 p-3 lg:hidden">
-              {filteredBookings.map((booking) => (
-                <article key={booking.id} className="flex flex-col gap-3 rounded-xl bg-surface-container-lowest p-4 shadow-sm">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex min-w-0 gap-3">
-                      <span className={`flex h-14 w-14 shrink-0 items-center justify-center rounded-lg text-sm font-bold ${booking.avatarClass}`}>{booking.initials}</span>
-                      <div className="min-w-0">
-                        <h2 className="truncate font-label-lg">{booking.guest}</h2>
-                        <p className="flex items-center gap-1 truncate text-xs text-on-surface-variant">
-                          <Icon name="location_on" className="text-sm" />
-                          {booking.experience}
+            {/* Mobile cards */}
+            <ul key={`m-${statusFilter}-${currentPage}`} className="stagger divide-y divide-outline-variant/50 md:hidden">
+              {pageItems.map((booking, index) => (
+                <li key={booking.id} style={{ ['--i' as string]: index }}>
+                  <Link
+                    href={`/operator/bookings/${booking.id}`}
+                    className="press flex flex-col gap-3 p-4 transition-colors active:bg-surface-container-low"
+                  >
+                    <div className="flex items-start gap-3">
+                      <span
+                        className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[12px] font-semibold ${booking.avatarClass}`}
+                      >
+                        {booking.initials}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-start justify-between gap-2">
+                          <p className="truncate text-[15px] font-medium text-on-surface">{booking.guest}</p>
+                          <StatusPill status={booking.status} />
+                        </div>
+                        <p className="truncate text-[13px] text-on-surface-variant">
+                          {booking.experience} · {booking.attraction}
                         </p>
-                        <p className="mt-1 text-xs text-on-surface-variant">#{booking.id}</p>
                       </div>
                     </div>
-                    <span className={`shrink-0 rounded-full px-2 py-1 text-[10px] font-bold uppercase ${statusStyles[booking.status]}`}>
-                      {booking.status}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between gap-2 border-t border-surface-container-highest/60 pt-3">
-                    <div className="flex min-w-0 flex-wrap gap-x-3 gap-y-1 text-xs">
-                      <span className="flex items-center gap-1"><Icon name="calendar_today" className="text-base text-primary" />{formatDate(booking.date, { month: 'short', day: 'numeric' })}, {booking.time}</span>
-                      <span className="flex items-center gap-1"><Icon name="group" className="text-base text-primary" />{booking.guests} guests</span>
+                    <div className="flex items-center justify-between gap-3 pl-[52px] text-[13px]">
+                      <span className="flex min-w-0 items-center gap-3 text-on-surface-variant">
+                        <span className="tabular whitespace-nowrap">
+                          {booking.date === DEMO_TODAY ? 'Today' : formatDate(booking.date, { day: 'numeric', month: 'short' })},{' '}
+                          {formatTime(booking.time)}
+                        </span>
+                        <span className="flex items-center gap-1 whitespace-nowrap">
+                          <Icon name="group" className="text-[16px] text-outline" />
+                          <span className="tabular">{booking.guests}</span>
+                        </span>
+                      </span>
+                      <span className="tabular whitespace-nowrap font-medium text-on-surface">{formatAmount(booking.amount)}</span>
                     </div>
-                    <Link
-                      aria-label={`View details for booking ${booking.id}`}
-                      href={`/operator/bookings/${booking.id}`}
-                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-surface-container"
-                    >
-                      <Icon name="chevron_right" />
-                    </Link>
-                  </div>
-                </article>
+                  </Link>
+                </li>
               ))}
-            </div>
+            </ul>
 
-            {filteredBookings.length === 0 && (
-              <div className="px-6 py-16 text-center">
-                <Icon name="event_busy" className="mb-3 text-4xl text-outline" />
-                <h2 className="font-headline-md text-on-surface">No bookings found</h2>
-                <p className="mt-1 text-sm text-on-surface-variant">Try changing your search or filters.</p>
-              </div>
-            )}
-
-            <div className="flex items-center justify-between gap-3 border-t border-outline-variant/10 bg-surface-container-low/30 px-4 py-4 sm:px-6">
-              <p className="text-xs text-on-surface-variant">
-                Showing {filteredBookings.length ? 1 : 0}–{filteredBookings.length} of {filteredBookings.length} bookings
+            {/* Pagination */}
+            <div className="flex items-center justify-between gap-3 border-t border-outline-variant/60 px-4 py-3 sm:px-5">
+              <p className="tabular text-[13px] text-on-surface-variant">
+                <span className="font-medium text-on-surface">
+                  {rangeStart}–{rangeEnd}
+                </span>{' '}
+                of {filteredBookings.length}
               </p>
-              <button type="button" onClick={exportBookings} className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold text-primary hover:bg-surface-container sm:hidden">
-                <Icon name="download" />
-                Export
-              </button>
-              <p className="hidden text-xs text-on-surface-variant sm:block">Demo data</p>
+              <nav aria-label="Pagination" className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setPage(currentPage - 1)}
+                  disabled={currentPage === 0}
+                  aria-label="Previous page"
+                  className="press flex h-9 w-9 items-center justify-center rounded-lg border border-outline-variant/70 text-on-surface transition-colors hover:bg-surface-container-low disabled:pointer-events-none disabled:opacity-40"
+                >
+                  <Icon name="chevron_left" className="text-[20px]" />
+                </button>
+                {Array.from({ length: pageCount }, (_, index) => (
+                  <button
+                    key={index}
+                    type="button"
+                    onClick={() => setPage(index)}
+                    aria-label={`Page ${index + 1}`}
+                    aria-current={index === currentPage ? 'page' : undefined}
+                    className={`tabular h-9 min-w-[2.25rem] rounded-lg px-3 text-[13px] font-medium transition-colors ${
+                      index === currentPage ? 'bg-ink text-white' : 'text-on-surface-variant hover:bg-surface-container-low'
+                    }`}
+                  >
+                    {index + 1}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => setPage(currentPage + 1)}
+                  disabled={currentPage >= pageCount - 1}
+                  aria-label="Next page"
+                  className="press flex h-9 w-9 items-center justify-center rounded-lg border border-outline-variant/70 text-on-surface transition-colors hover:bg-surface-container-low disabled:pointer-events-none disabled:opacity-40"
+                >
+                  <Icon name="chevron_right" className="text-[20px]" />
+                </button>
+              </nav>
             </div>
-          </section>
-        </div>
-      </main>
-
-      <nav aria-label="Mobile operator navigation" className="fixed bottom-0 z-50 flex w-full justify-around border-t border-outline-variant/20 bg-surface/90 px-2 pt-2 shadow-[0_-1px_8px_rgba(0,0,0,0.04)] [padding-bottom:max(0.5rem,env(safe-area-inset-bottom))] lg:hidden">
-        {[
-          { label: 'Dashboard', icon: 'dashboard', href: '/dashboard' },
-          { label: 'Bookings', icon: 'calendar_month', href: '/operator/bookings' },
-          { label: 'Analytics', icon: 'analytics', href: '/operator/analytics' },
-          { label: 'Attractions', icon: 'landscape', href: '/operator/attractions' },
-          { label: 'Profile', icon: 'person', href: '/operator/settings' },
-        ].map((item) => {
-          const active = item.label === 'Bookings';
-          return (
-            <Link
-              key={item.label}
-              href={item.href}
-              aria-current={active ? 'page' : undefined}
-              className={`flex min-w-[64px] flex-col items-center justify-center gap-1 rounded-xl px-3 py-2 ${
-                active ? 'font-bold text-primary' : 'text-on-surface-variant'
-              }`}
+          </>
+        ) : (
+          <div className="flex flex-col items-center px-6 py-16 text-center animate-fade-in sm:py-20">
+            <span className="mb-5 flex h-14 w-14 items-center justify-center rounded-2xl border border-dashed border-outline-variant text-outline">
+              <Icon name="event_busy" className="text-[28px]" />
+            </span>
+            <h2 className="font-display text-[22px] font-medium tracking-tight text-on-surface">Nothing matches those filters</h2>
+            <p className="mt-2 max-w-sm text-[14px] leading-relaxed text-on-surface-variant">
+              {query.trim()
+                ? `No bookings mention “${query.trim()}”. Check the spelling, or search by booking ID like GXP-88219.`
+                : 'Try a wider date range or a different status — new requests usually arrive overnight.'}
+            </p>
+            <button
+              type="button"
+              onClick={clearFilters}
+              className="press mt-6 rounded-xl border border-outline-variant bg-surface-container-lowest px-4 py-2.5 text-[14px] font-medium transition-colors hover:border-on-surface/30"
             >
-              <Icon name={item.icon} />
-              <span className="text-[10px]">{item.label}</span>
-            </Link>
-          );
-        })}
-      </nav>
+              Reset filters
+            </button>
+          </div>
+        )}
+      </section>
 
-    </div>
+      <p className="mt-4 text-[12px] text-outline">Demo data · times shown in Accra (GMT)</p>
+
+      <Toast toast={toast} onDismiss={dismiss} />
+    </PortalShell>
   );
 }

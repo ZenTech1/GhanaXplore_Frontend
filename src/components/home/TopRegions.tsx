@@ -1,221 +1,158 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import { Reveal } from '@/components/ui/Reveal';
+import { useLocaleHref } from './useLocaleHref';
+
+const REGIONS = [
+  {
+    id: 'greater-accra',
+    name: 'Greater Accra',
+    mood: 'Atlantic Coast',
+    moodCls: 'bg-ocean text-white',
+    tagline: 'Black Star Square at dawn, Osu nightlife and Atlantic breezes.',
+    highlights: ['Independence Square', 'Osu', 'Labadi Beach'],
+    sites: 64,
+    image: '/images/Independence Square.png',
+    col: 'md:col-span-7',
+    height: 'md:h-[520px]',
+  },
+  {
+    id: 'ashanti',
+    name: 'Ashanti',
+    mood: 'Royal Gold & Kente',
+    moodCls: 'bg-gold text-ink',
+    tagline: 'The Asantehene’s palace, royal regalia and centuries of Ashanti heritage.',
+    highlights: ['Manhyia Palace', 'Bonwire', 'Kejetia'],
+    sites: 41,
+    image: '/images/Manhyia Palace Museum.png',
+    col: 'md:col-span-5 md:mt-16',
+    height: 'md:h-[520px]',
+  },
+  {
+    id: 'volta',
+    name: 'Volta',
+    mood: 'Emerald Highlands',
+    moodCls: 'bg-primary text-white',
+    tagline: 'West Africa’s tallest waterfall, forest trails and misty mountain valleys.',
+    highlights: ['Wli Falls', 'Mount Afadja', 'Tafi Atome'],
+    sites: 38,
+    image: '/images/Wli Falls.png',
+    col: 'md:col-span-5 md:-mt-16',
+    height: 'md:h-[440px]',
+  },
+  {
+    id: 'savannah',
+    name: 'Savannah',
+    mood: 'Sunset Plains',
+    moodCls: 'bg-sunset text-white',
+    tagline: 'Elephants at the waterhole and a mud-and-stick mosque older than Kumasi.',
+    highlights: ['Mole National Park', 'Larabanga', 'Damongo'],
+    sites: 22,
+    image: '/images/Mole National Park.png',
+    col: 'md:col-span-7',
+    height: 'md:h-[440px]',
+  },
+];
 
 export function TopRegions() {
-  const desktopRegions = [
-    {
-      id: 'accra',
-      name: 'Greater Accra',
-      tagline: 'The Hub of Energy & Modernity',
-      image:
-        'https://lh3.googleusercontent.com/aida-public/AB6AXuDTEzH5043nPHj_k04NxPDwsjUVqa27ZBELhbRaTVtZ7TNqd4k3LK9zG-RtKw2OCK7mcby7o4OwbYes4f1BxTcgrevoXwrWP4fnzR51GwY3X-TQ2ZkTBjjHHmMjZOWex7p_w-3ZZ7S7lMrIQX0d4qLk7Q2NNIR6j6e_xcFoDJqGjiAnkHNTlTMAaWJwKh6BNReZSqzADcHlSkBtu1gQbBn__7Z-BetQSxRmmwwXALWFzp8wrn-Q7UxQoeYD1XLebuAZ7WcuPV-mAeen',
-    },
-    {
-      id: 'ashanti',
-      name: 'Ashanti',
-      tagline: 'The Kingdom of Gold & Tradition',
-      image:
-        'https://lh3.googleusercontent.com/aida-public/AB6AXuAhWVZrpX_TX_CtkDfwbAS6mp2gZyqvWAkx8RpIgvWNswWm_ShrWrI4eVYMI93WAQnyqfEFJKMEsliiN-UtBvm4srfECQchoh6_Ji6dq5o5mg0U-7xah1dPRb-dcFK4DE3TabUvWYb23_gGlg50KVsvg_q7n6be_u0POMouUi9R5qT0-_2CT4bnS1jTeNrJdSPlHwUqI3gnpqF3zwuBIIZZsNWveUFQ7ci4jf3dSAtQg9Bvsfz0Kmj_CNug1k4xU61dlKkQl0sInDzl',
-    },
-    {
-      id: 'volta',
-      name: 'Volta',
-      tagline: 'The Land of Peaks & Cascades',
-      image:
-        'https://lh3.googleusercontent.com/aida-public/AB6AXuAakLQGpe6ovUPRw9Hdw6E4FzK-p6-gU6VgFeOrualoXcuyZ_mrhLcdoco6ZpvN6giubA1emK5c1Uk6UzJhqU6b9DhnKTGVGvbaPaWFauFH6RwTOA-OR3NFhOpg37G97_FTuT2hea5A4xjPseFdW3kMBtoHfLfHdZfuhRTPF3eNwZeHp5k6F6YRvIJX2gcC_81QP5lz-fWJ5aVPqDDItSWXyuFUKN8eqpXiQHmAJ73pwgAHUvQ1SNyDlvpKtJnW_IFUF4JHXO_QFqqa',
-    },
-  ];
-
-  const mobileRegions = [
-    {
-      id: 'volta',
-      name: 'Volta',
-      image:
-        'https://lh3.googleusercontent.com/aida-public/AB6AXuA_3-J-3NPL97Au5T4mGjwWU5AQjL38V0I8G9iXfxfDaBL8aURwCpgGIaoS2mMJDjpYpr2ZH296n6hLB7nZbHB0_AsiF_Li_yKc-NQymMfKqKk7RABstS8TSGhDSztu09AmeQhBXop5io9ihIevu74q53uOP0gKdY4yXcPTZAYgz35bdofcSUC-9Oo8xRA_pRwvf4jO2yF9d0hULmkI6a2urQT1QuXJ9fmyrmq2WOF3iPghUU4AXJH_Gc4JE1Ov3krrBtaC7ag5bMC6',
-    },
-    {
-      id: 'accra',
-      name: 'Greater Accra',
-      image:
-        'https://lh3.googleusercontent.com/aida-public/AB6AXuBMQ2zymT4Dy8-eloasl-57qHrXUIpPDr5tgGP3EGHXShm7XwKYjL_hw8F9t9UycVI670YTphvCuForeaQ542l6xGjyFuPKZrWfWk7O1OBkzNvQwnW4Xt9sLCOHXemD-gUO0M8gDCuyQ8hUa7NVM5U0C8I-JU52XFfYqUW0GK2Kwus3nu6gGclE9RF9xxn2hOALA0Fnc5T_GlCH0LQU027QEU66pic2EnqtUknpTYrzT9UYVvcj8AP9zGNN89VBLGlZ8cQ7Lc85wNIl',
-    },
-    {
-      id: 'ashanti',
-      name: 'Ashanti',
-      image:
-        'https://lh3.googleusercontent.com/aida-public/AB6AXuCEhHUzcQkT0rJOsvlL1O_3dMaPfHZJ9-R68HH4hDrsU9H6_C_UHfGICSSHeXSzoa8MEJTrYeH-bOgCzTJ44uAoPJxr_F8R5gS6Ym8EIeLrty9tlAJJrwpEEosjbyM-fdL2E8kbcXf2L0Y7URTIu4ic5If6MP2bF9lZzCibXVYu4-6N_7nrYEvglhMU0WWcdu1ZX0EUnn06Ef629kFH44G_4_yNO7qG4RAhxQdIT82VqvCYfg7mAE2phGYIPypYO1y36KWy-8WPzInL',
-    },
-    {
-      id: 'savannah',
-      name: 'Savannah',
-      image:
-        'https://lh3.googleusercontent.com/aida-public/AB6AXuBHWYzUzhRSZaFdoooxRvUVq_mlIXWheFB9Y54C2l9MF3a7wyjzfr_mWCWsVFIHAjNcQCKrB_vTtSKBsFf0Yuk7Jx5IErsCoU3rBOomxYMxwB3a2o-cvFPm01GBhlEJglyFFnZ4B8Kx6mhzHgOtDjJYxxQDsfe-N3hCdY0wC1BYBHNmhQuCOUmCVs9pR2-2MlbijM8N-EqhLkK9BLxdiQevx5BM3U_QrYe1bRDQ-Qy813JkpCzhS1-kDllqfmYxwF3Iinz2uVxS97ft',
-    },
-  ];
-
-  const desktopSectionRef = useRef<HTMLElement>(null);
-  const mobileSectionRef = useRef<HTMLElement>(null);
-  const [desktopVisible, setDesktopVisible] = useState(false);
-  const [mobileVisible, setMobileVisible] = useState(false);
-
-  useEffect(() => {
-    const observerOptions: IntersectionObserverInit = { threshold: 0.15 };
-
-    const makeObserver = (setVisible: (v: boolean) => void) =>
-      new IntersectionObserver((entries) => {
-        entries.forEach((entry) => {
-          setVisible(entry.isIntersecting);
-        });
-      }, observerOptions);
-
-    const desktopObserver = makeObserver(setDesktopVisible);
-    const mobileObserver = makeObserver(setMobileVisible);
-
-    if (desktopSectionRef.current) desktopObserver.observe(desktopSectionRef.current);
-    if (mobileSectionRef.current) mobileObserver.observe(mobileSectionRef.current);
-
-    return () => {
-      desktopObserver.disconnect();
-      mobileObserver.disconnect();
-    };
-  }, []);
+  const href = useLocaleHref();
 
   return (
-    <>
-      <style jsx>{`
-        @keyframes regionsFadeUp {
-          0% {
-            opacity: 0;
-            transform: translateY(24px);
-          }
-          100% {
-            opacity: 1;
-            transform: translateY(0);
-          }
-        }
-        @keyframes regionsCardIn {
-          0% {
-            opacity: 0;
-            transform: translateY(36px) scale(0.97);
-          }
-          100% {
-            opacity: 1;
-            transform: translateY(0) scale(1);
-          }
-        }
-        .regions-anim {
-          opacity: 0;
-          transform: translateY(24px);
-        }
-        .regions-anim.is-visible {
-          animation: regionsFadeUp 0.9s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-        }
-        .regions-card {
-          opacity: 0;
-          transform: translateY(36px) scale(0.97);
-        }
-        .regions-card.is-visible {
-          animation: regionsCardIn 0.9s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-        }
-        .regions-card-delay-0.is-visible {
-          animation-delay: 0.05s;
-        }
-        .regions-card-delay-1.is-visible {
-          animation-delay: 0.18s;
-        }
-        .regions-card-delay-2.is-visible {
-          animation-delay: 0.31s;
-        }
-        .regions-card-delay-3.is-visible {
-          animation-delay: 0.44s;
-        }
-        @media (prefers-reduced-motion: reduce) {
-          .regions-anim,
-          .regions-card {
-            animation: none !important;
-            opacity: 1 !important;
-            transform: none !important;
-          }
-        }
-      `}</style>
-
-      {/* DESKTOP TOP REGIONS SECTION */}
-      <section
-        ref={desktopSectionRef}
-        className="hidden md:block py-section-gap px-container-padding-mobile md:px-container-padding-desktop max-w-7xl mx-auto"
-      >
-        <div
-          className={`regions-anim flex flex-col md:flex-row justify-between items-end mb-12 gap-4 ${desktopVisible ? 'is-visible' : ''}`}
-        >
-          <div>
-            <span className="text-primary font-label-lg tracking-widest uppercase mb-2 block">
-              Cradle of Culture
-            </span>
-            <h2 className="font-headline-lg text-headline-lg text-on-surface">Top Regions</h2>
-          </div>
-          <Link href="#" className="text-primary font-label-lg flex items-center gap-2 hover:underline">
-            View all regions <span className="material-symbols-outlined text-sm">arrow_forward</span>
-          </Link>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-gutter">
-          {desktopRegions.map((region, i) => (
-            <div
-              key={region.id}
-              className={`regions-card regions-card-delay-${i} group cursor-pointer ${desktopVisible ? 'is-visible' : ''}`}
+    <section aria-labelledby="regions-title" className="py-20 md:py-28">
+      <div className="mx-auto max-w-7xl px-container-padding-mobile md:px-10 lg:px-container-padding-desktop">
+        <Reveal className="mb-10 grid gap-6 md:mb-14 md:grid-cols-12 md:items-end">
+          <div className="md:col-span-7">
+            <p className="eyebrow mb-4 text-ocean">Where to begin</p>
+            <h2
+              id="regions-title"
+              className="font-display text-[34px] font-medium leading-[1.05] tracking-tight text-ink md:text-[52px]"
             >
-              <div className="relative h-96 rounded-xl overflow-hidden mb-4 shadow-sm border border-outline-variant/10">
-                <div
-                  className="w-full h-full bg-cover bg-center transition-transform duration-700 group-hover:scale-110"
-                  style={{ backgroundImage: `url('${region.image}')` }}
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent" />
-                <div className="absolute bottom-6 left-6 text-white">
-                  <h3 className="font-headline-md text-xl mb-1">{region.name}</h3>
-                  <p className="font-label-sm opacity-80">{region.tagline}</p>
-                </div>
-              </div>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* MOBILE TOP REGIONS SECTION */}
-      <section ref={mobileSectionRef} className="md:hidden mt-section-gap px-container-padding-mobile">
-        <div className={`regions-anim flex justify-between items-end mb-6 ${mobileVisible ? 'is-visible' : ''}`}>
-          <div className="space-y-1">
-            <h3 className="font-headline-md text-headline-md text-on-surface">Top Regions</h3>
-            <p className="text-on-surface-variant font-label-sm">Explore our 16 vibrant destinations</p>
+              Sixteen regions.
+              <br />
+              <span className="text-brown">Start with these four.</span>
+            </h2>
           </div>
-          <Link href="#" className="text-primary font-label-lg flex items-center gap-1">
-            See All <span className="material-symbols-outlined text-[18px]" data-icon="chevron_right">chevron_right</span>
-          </Link>
-        </div>
-
-        <div className="flex gap-4 overflow-x-auto hide-scrollbar -mx-container-padding-mobile px-container-padding-mobile snap-x snap-mandatory">
-          {mobileRegions.map((region, i) => (
-            <div
-              key={region.id}
-              className={`regions-card regions-card-delay-${i} snap-start flex-shrink-0 w-44 group cursor-pointer ${mobileVisible ? 'is-visible' : ''}`}
+          <div className="flex flex-col gap-4 md:col-span-5 md:items-end md:text-right">
+            <p className="max-w-sm text-[15px] leading-relaxed text-on-surface-variant">
+              Most first trips trace the same arc &mdash; ocean coast, forest kingdom, misty highlands, then north to the sunset savannah.
+            </p>
+            <Link
+              href={href('/attractions')}
+              className="press group inline-flex items-center gap-2 rounded-full border border-outline-variant bg-surface-container-lowest px-4 py-2 text-[13.5px] font-medium text-ink shadow-soft transition-all hover:border-primary hover:text-primary"
             >
-              <div className="aspect-[3/4] rounded-2xl overflow-hidden relative mb-3 border border-outline-variant/10 shadow-sm transition-transform group-active:scale-95">
+              Browse all 16 regions
+              <span
+                className="material-symbols-outlined text-[18px] text-primary transition-transform duration-300 group-hover:translate-x-0.5"
+                aria-hidden="true"
+              >
+                arrow_forward
+              </span>
+            </Link>
+          </div>
+        </Reveal>
+      </div>
+
+      {/* Horizontal scroll on mobile, asymmetric editorial grid from md */}
+      <ul className="hide-scrollbar mx-auto flex max-w-7xl snap-x snap-mandatory gap-4 overflow-x-auto scroll-px-container-padding-mobile px-container-padding-mobile pb-2 md:grid md:grid-cols-12 md:gap-x-6 md:gap-y-14 md:overflow-visible md:px-10 md:pb-0 lg:px-container-padding-desktop">
+        {REGIONS.map((region, i) => (
+          <Reveal
+            as="li"
+            key={region.id}
+            delay={(i % 2) * 110}
+            className={`w-[80%] shrink-0 snap-start xs:w-[60%] md:w-auto ${region.col}`}
+          >
+            <Link
+              href={href(`/attractions?q=${encodeURIComponent(region.name)}`)}
+              className="group block focus-visible:outline-none"
+            >
+              <div
+                className={`img-zoom relative aspect-[4/5] overflow-hidden rounded-3xl border border-outline-variant/50 bg-surface-container shadow-card ring-primary/40 ring-offset-2 ring-offset-surface transition-shadow duration-500 group-hover:shadow-lift group-focus-visible:ring-2 md:aspect-auto ${region.height}`}
+              >
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
-                  className="w-full h-full object-cover"
-                  src={region.image}
-                  alt={region.name}
+                  src={encodeURI(region.image)}
+                  alt={`${region.name} Region`}
+                  loading="lazy"
+                  className="h-full w-full object-cover"
                 />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent" />
-                <div className="absolute bottom-4 left-4">
-                  <p className="text-white font-label-lg">{region.name}</p>
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 bg-gradient-to-t from-ink/85 via-ink/15 to-ink/20"
+                />
+                <div className="absolute inset-x-5 top-5 flex items-center justify-between gap-2">
+                  <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.1em] shadow-soft ${region.moodCls}`}>
+                    {region.mood}
+                  </span>
+                  <span className="inline-flex items-center gap-1 rounded-full bg-surface-container-lowest/95 px-3 py-1 text-[12px] font-semibold text-ink shadow-soft backdrop-blur-sm">
+                    <span className="tabular">{region.sites}</span> sites
+                  </span>
+                </div>
+                <div className="absolute inset-x-5 bottom-5 flex items-end justify-between gap-4 md:inset-x-7 md:bottom-7">
+                  <div>
+                    <span className="tabular mb-1.5 block text-[11px] font-semibold tracking-[0.18em] text-gold">
+                      {String(i + 1).padStart(2, '0')} / 16
+                    </span>
+                    <h3 className="font-display text-[28px] font-medium leading-none tracking-tight text-white md:text-[40px]">
+                      {region.name}
+                    </h3>
+                  </div>
+                  <span
+                    aria-hidden="true"
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white text-ink shadow-soft transition-all duration-500 ease-out-expo group-hover:-rotate-45 group-hover:bg-gold"
+                  >
+                    <span className="material-symbols-outlined text-[20px]">arrow_forward</span>
+                  </span>
                 </div>
               </div>
-            </div>
-          ))}
-        </div>
-      </section>
-    </>
+              <div className="mt-4 flex flex-col gap-1.5 md:flex-row md:items-baseline md:justify-between md:gap-6">
+                <p className="text-[15px] font-medium leading-snug text-ink md:max-w-sm">{region.tagline}</p>
+                <p className="text-[13px] font-medium text-brown md:shrink-0">{region.highlights.join(' · ')}</p>
+              </div>
+            </Link>
+          </Reveal>
+        ))}
+      </ul>
+    </section>
   );
 }

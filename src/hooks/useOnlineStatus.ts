@@ -2,21 +2,31 @@
 
 import { useEffect, useState } from 'react';
 import { syncPendingBookings } from '@/lib/offline/sync';
+import { getAccessToken } from '@/lib/auth/session';
 
 export function useOnlineStatus() {
   // Assume online during SSR/first paint to avoid layout flash; corrected on mount.
   const [isOnline, setIsOnline] = useState(true);
 
   useEffect(() => {
+    const syncQueuedBookings = () => {
+      const token = getAccessToken();
+      if (!token) return;
+
+      void syncPendingBookings(token).then(() => {
+        window.dispatchEvent(new Event('ghx:bookings-synced'));
+      }).catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : 'Offline bookings could not be synced.';
+        window.dispatchEvent(new CustomEvent('ghx:booking-sync-error', { detail: message }));
+      });
+    };
+
     setIsOnline(navigator.onLine);
+    if (navigator.onLine) syncQueuedBookings();
 
     const handleOnline = () => {
       setIsOnline(true);
-      // Fire and forget — the booking UI should re-read queue state itself
-      // (e.g. via a query invalidation) rather than await this here.
-      syncPendingBookings().catch(() => {
-        // Errors are recorded per-booking in IndexedDB; nothing to surface here.
-      });
+      syncQueuedBookings();
     };
     const handleOffline = () => setIsOnline(false);
 

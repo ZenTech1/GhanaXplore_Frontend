@@ -16,6 +16,9 @@ import {
   isAttractionSchedule,
   saveAttractionEdits,
 } from './operatorAttractionStorage';
+import { getAccessToken } from '@/lib/auth/session';
+import { getApiErrorMessage } from '@/lib/api/client';
+import { operatorApi } from '@/lib/api/operator';
 
 const navigation = [
   { label: 'Dashboard', icon: 'dashboard', href: '/dashboard' },
@@ -102,32 +105,44 @@ export function OperatorAttractionEdit({ id }: { id: string }) {
   const [schedule, setSchedule] = useState<AttractionSchedule>(emptySchedule);
 
   useEffect(() => {
-    try {
-      const savedAttraction = getAttraction(id);
-      if (!savedAttraction) {
-        setAttraction(null);
-        return;
-      }
-
-      const savedGallery = savedAttraction.gallery?.filter(isAttractionImage) ?? [];
-      const savedSchedule = isAttractionSchedule(savedAttraction.schedule)
-        ? savedAttraction.schedule
-        : emptySchedule;
-      setAttraction(savedAttraction);
-      setName(savedAttraction.name);
-      setDescription(savedAttraction.description ?? '');
-      setCategory(isAttractionCategory(savedAttraction.category) ? savedAttraction.category : 'Nature');
-      setEntryFee(String(savedAttraction.entryFee ?? 0));
-      setCoverImage(savedAttraction.image ?? '');
-      setCoverAlt(savedAttraction.imageAlt);
-      setGallery(savedGallery);
-      setAmenities(savedAttraction.amenities ?? []);
-      setRegion(getRegion(savedAttraction));
-      setCoordinates(savedAttraction.coordinates ?? '');
-      setSchedule(savedSchedule);
-    } catch (caught) {
-      setLoadError(caught instanceof Error ? caught.message : 'Unable to load saved attraction edits.');
+    const token = getAccessToken();
+    if (!token) {
+      setLoadError('Sign in with an operator account to edit this attraction.');
+      return;
     }
+    operatorApi.getAttraction(id, token).then((item) => {
+      const mapped: Attraction = {
+        id: item.id,
+        name: item.name,
+        detailTitle: item.name,
+        category: item.category === 'Culture' || item.category === 'History' ? item.category : 'Nature',
+        location: item.location || `${item.district ? `${item.district}, ` : ''}${item.region}`,
+        region: item.region,
+        status: item.approval_status === 'pending' ? 'Pending' : item.status === 'inactive' ? 'Paused' : item.approval_status === 'approved' ? 'Live' : 'Draft',
+        bookings: null,
+        rating: null,
+        trend: null,
+        image: item.images?.[0],
+        imageAlt: item.short_description || item.name,
+        gallery: item.images?.slice(1).map((src) => ({ src, alt: item.name })),
+        description: item.description,
+        entryFee: item.entry_fee_ghs ?? 0,
+        amenities: item.amenities,
+        coordinates: item.gps_latitude != null && item.gps_longitude != null ? `${item.gps_latitude}, ${item.gps_longitude}` : '',
+      };
+      setAttraction(mapped);
+      setName(mapped.name);
+      setDescription(mapped.description ?? '');
+      setCategory(mapped.category);
+      setEntryFee(String(mapped.entryFee ?? 0));
+      setCoverImage(mapped.image ?? '');
+      setCoverAlt(mapped.imageAlt);
+      setGallery(mapped.gallery ?? []);
+      setAmenities(mapped.amenities ?? []);
+      setRegion(mapped.region ?? 'Central Region');
+      setCoordinates(mapped.coordinates ?? '');
+      setLoadError('');
+    }).catch((caught) => setLoadError(getApiErrorMessage(caught, 'Unable to load this attraction.')));
   }, [id]);
 
   async function addPhotos(event: ChangeEvent<HTMLInputElement>) {
@@ -187,34 +202,67 @@ export function OperatorAttractionEdit({ id }: { id: string }) {
       return;
     }
 
-    const oldRegion = getRegion(attraction);
-    const updatedLocation = attraction.location.includes(oldRegion)
-      ? attraction.location.replace(oldRegion, region)
-      : `${region}, Ghana`;
-    const changes = {
+    const token = getAccessToken();
+    if (!token) {
+      setError('Sign in with an operator account to save changes.');
+      return;
+    }
+    const coordinateParts = coordinates.split(',').map((part) => Number.parseFloat(part));
+    const gps_latitude = coordinateParts.length === 2 && Number.isFinite(coordinateParts[0]) ? coordinateParts[0] : undefined;
+    const gps_longitude = coordinateParts.length === 2 && Number.isFinite(coordinateParts[1]) ? coordinateParts[1] : undefined;
+    operatorApi.updateAttraction(token, id, {
       name: cleanName,
-      detailTitle: cleanName,
       description: cleanDescription,
       category,
-      entryFee: fee,
-      image: coverImage,
-      imageAlt: coverAlt,
-      gallery,
-      amenities,
       region,
-      location: updatedLocation,
-      coordinates: coordinates.trim(),
-      schedule,
-    };
-
-    try {
-      saveAttractionEdits(id, changes);
-      setAttraction({ ...attraction, ...changes });
-      setNotice('Changes saved successfully in this browser.');
+      location: `${region}, Ghana`,
+      entry_fee_ghs: fee,
+      images: [coverImage, ...gallery.map((image) => image.src)].filter(Boolean),
+      amenities,
+      gps_latitude,
+      gps_longitude,
+    }).then(async () => {
+      const existingSchedules = await operatorApi.listSchedules(id, token, 1, 100);
+      const byDay = new Map(existingSchedules.items.map((item) => [item.day_of_week, item]));
+      for (let day = 1; day <= 7; day += 1) {
+        const period = day <= 5 ? schedule.weekdays : schedule.weekends;
+        const existing = byDay.get(day);
+        if (existing) {
+          await operatorApi.updateSchedule(token, existing.id, {
+            open_time: period.open,
+            close_time: period.close,
+            is_open: true,
+          });
+        } else {
+          await operatorApi.createSchedule(token, {
+            attraction_id: id,
+            day_of_week: day,
+            open_time: period.open,
+            close_time: period.close,
+            is_open: true,
+            max_bookings_per_slot: 1,
+          });
+        }
+      }
+      setAttraction({
+        ...attraction,
+        name: cleanName,
+        detailTitle: cleanName,
+        description: cleanDescription,
+        category,
+        entryFee: fee,
+        image: coverImage,
+        imageAlt: coverAlt,
+        gallery,
+        amenities,
+        region,
+        location: `${region}, Ghana`,
+        coordinates: coordinates.trim(),
+        schedule,
+      });
+      setNotice('Changes saved successfully.');
       setError('');
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Unable to save changes in this browser.');
-    }
+    }).catch((caught) => setError(getApiErrorMessage(caught, 'Unable to save changes.')));
   }
 
   if (loadError) {

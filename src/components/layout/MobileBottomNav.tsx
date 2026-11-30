@@ -3,28 +3,24 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 
+const NAV_ITEMS = [
+  { label: 'Home', icon: 'home', path: '/' },
+  { label: 'Explore', icon: 'explore', path: '/attractions' },
+  { label: 'Bookings', icon: 'confirmation_number', path: '/bookings' },
+  { label: 'Account', icon: 'person', path: '/login' },
+];
+
 export function MobileBottomNav() {
   const pathname = usePathname();
-  
-  // Cleanly extract current locale from pathname
+
   const segments = pathname.split('/');
-  const locale = (segments[1] === 'en' || segments[1] === 'fr') ? segments[1] : 'en';
+  const locale = segments[1] === 'en' || segments[1] === 'fr' ? segments[1] : 'en';
 
-  const navItems = [
-    { label: 'Home', icon: 'home', path: '/' },
-    { label: 'Explore', icon: 'explore', path: '/attractions' },
-    { label: 'Bookings', icon: 'calendar_month', path: '/bookings' },
-    { label: 'Saved', icon: 'favorite', path: '/saved' },
-    { label: 'Profile', icon: 'person', path: '/login' },
-  ];
-
-  // Helper to generate path with correct locale prefix (as-needed)
   const getHref = (path: string) => {
     if (locale === 'en') return path;
     return `/${locale}${path === '/' ? '' : path}`;
   };
 
-  // Helper to clean paths for comparison
   const getCleanPath = (path: string) => {
     let cleaned = path.replace(/\/$/, '') || '/';
     const parts = cleaned.split('/');
@@ -34,33 +30,48 @@ export function MobileBottomNav() {
     return cleaned === '' ? '/' : cleaned;
   };
 
-  const currentCleanPath = getCleanPath(pathname);
+  const current = getCleanPath(pathname);
+  const isActive = (path: string) =>
+    path === '/' ? current === '/' : current === path || current.startsWith(path + '/') || (path === '/login' && current === '/register');
 
   return (
-    <nav className="fixed bottom-0 left-0 w-full bg-surface/90 backdrop-blur-xl border-t border-outline-variant/30 px-2 py-2 flex justify-around items-center z-50 md:hidden">
-      {navItems.map((item) => {
-        const isActive = currentCleanPath === item.path;
-        const href = getHref(item.path);
-        
-        return (
-          <Link
-            key={item.label}
-            href={href}
-            className={`flex flex-col items-center gap-1 py-1 px-2 transition-all duration-300 shrink-0 ${
-              isActive ? 'text-primary font-bold' : 'text-on-surface-variant hover:text-primary'
-            }`}
-          >
-            <span
-              className="material-symbols-outlined"
-              style={isActive ? { fontVariationSettings: "'FILL' 1" } : undefined}
-            >
-              {item.icon}
-            </span>
-            <span className="font-label-sm">{item.label}</span>
-          </Link>
-        );
-      })}
+    <nav
+      aria-label="Mobile primary"
+      className="fixed inset-x-3 bottom-3 z-50 rounded-2xl border border-outline-variant/70 bg-surface-container-lowest/95 px-2 py-1.5 shadow-lift backdrop-blur-xl backdrop-saturate-150 md:hidden"
+      style={{ marginBottom: 'env(safe-area-inset-bottom)' }}
+    >
+      <ul className="flex items-center justify-around">
+        {NAV_ITEMS.map((item) => {
+          const active = isActive(item.path);
+          return (
+            <li key={item.label} className="flex-1">
+              <Link
+                href={getHref(item.path)}
+                aria-current={active ? 'page' : undefined}
+                className={`press relative flex flex-col items-center gap-0.5 rounded-xl py-1.5 transition-colors duration-300 ${
+                  active ? 'text-primary' : 'text-on-surface-variant'
+                }`}
+              >
+                <span
+                  className={`flex h-8 w-14 items-center justify-center rounded-full transition-all duration-500 ease-out-expo ${
+                    active ? 'bg-primary/12 ring-1 ring-primary/20' : 'bg-transparent'
+                  }`}
+                >
+                  <span
+                    className={`material-symbols-outlined text-[22px] transition-transform duration-500 ease-spring ${
+                      active ? 'scale-110' : 'scale-100'
+                    }`}
+                    style={active ? { fontVariationSettings: "'FILL' 1" } : undefined}
+                  >
+                    {item.icon}
+                  </span>
+                </span>
+                <span className={`text-[11px] tracking-wide ${active ? 'font-semibold text-ink' : 'font-medium'}`}>{item.label}</span>
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
     </nav>
   );
 }
-

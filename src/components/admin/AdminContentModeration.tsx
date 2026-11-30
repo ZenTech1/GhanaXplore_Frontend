@@ -1,12 +1,33 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { PortalShell, PageHeading } from '@/components/portal/PortalShell';
 import { readModerationStatuses, saveModerationStatus } from './moderationStatusStorage';
+import {
+  ConfirmDialog,
+  Icon,
+  Kbd,
+  Pill,
+  SeverityMeter,
+  ToastViewport,
+  isTypingTarget,
+  useToasts,
+  type Tone,
+} from './moderation/ui';
 
 export type ContentType = 'Review' | 'Image' | 'Description' | 'Comment';
-type Severity = 'High Risk' | 'Medium' | 'Low';
+export type Severity = 'High Risk' | 'Medium' | 'Low';
 export type ModerationStatus = 'Pending' | 'Flagged' | 'Safe' | 'Approved' | 'Rejected' | 'Escalated';
+export type ModerationDecision = 'Approved' | 'Rejected' | 'Escalated';
 
 export interface ModerationItem {
   id: string;
@@ -17,6 +38,16 @@ export interface ModerationItem {
   attraction: string;
   region: string;
   snippet: string;
+  /** Full submitted text, shown on the review page. */
+  body: string;
+  /** Phrases the automated scan or reporters highlighted. */
+  flaggedPhrases: string[];
+  /** Short reason tags shown in the queue. */
+  reasons: string[];
+  /** Number of travellers who reported the item (0 = automated flag only). */
+  reporters: number;
+  /** Minutes since the item entered the queue (used for sorting). */
+  ageMinutes: number;
   contentLabel: string;
   type: ContentType;
   severity: Severity;
@@ -37,6 +68,12 @@ export const initialItems: ModerationItem[] = [
     region: 'Central Region',
     snippet:
       '"A deeply moving experience that everyone must witness. The tour guides were very knowledgeable..."',
+    body:
+      'A deeply moving experience that everyone must witness. The tour guides were very knowledgeable about the history of the Door of No Return, and the silence in the male dungeon says more than any plaque could. Photo attached from the courtyard at dusk — other visitors are in the frame.',
+    flaggedPhrases: ['other visitors are in the frame'],
+    reasons: ['Identifiable visitors', 'New photo'],
+    reporters: 1,
+    ageMinutes: 2,
     contentLabel: 'Review Content',
     type: 'Image',
     severity: 'Low',
@@ -57,6 +94,12 @@ export const initialItems: ModerationItem[] = [
     region: 'Savannah Region',
     snippet:
       '"Found some outdated info about the safari times. Don’t go there at 5pm as the [REDACTED] says..."',
+    body:
+      'Found some outdated info about the safari times. Don’t go there at 5pm as the [REDACTED] says — the rangers had already left and the useless idiots at the gate wouldn’t refund us. Total scam, avoid this place.',
+    flaggedPhrases: ['[REDACTED]', 'useless idiots', 'Total scam'],
+    reasons: ['Profanity', 'Harassment', 'Spam signal'],
+    reporters: 6,
+    ageMinutes: 15,
     contentLabel: 'Flagged: Profanity/Spam',
     type: 'Review',
     severity: 'High Risk',
@@ -75,6 +118,12 @@ export const initialItems: ModerationItem[] = [
     region: 'Volta Region',
     snippet:
       '"Updated business description for Wli Heights Resort & Tours. We now offer evening camping trips..."',
+    body:
+      'Updated business description for Wli Heights Resort & Tours. We now offer evening camping trips to the upper falls, guided by certified Agumatsa rangers. For group rates, book via WhatsApp 024 555 0192 instead of the app.',
+    flaggedPhrases: ['WhatsApp 024 555 0192', 'instead of the app'],
+    reasons: ['Contact details', 'Off-platform booking'],
+    reporters: 0,
+    ageMinutes: 60,
     contentLabel: 'Business Update',
     type: 'Description',
     severity: 'Medium',
@@ -92,6 +141,12 @@ export const initialItems: ModerationItem[] = [
     attraction: 'Kakum National Park',
     region: 'Central Region',
     snippet: '"The canopy walkway was beautiful and the staff made our visit feel safe and memorable."',
+    body:
+      'The canopy walkway was beautiful and the staff made our visit feel safe and memorable. Go early — by 10am the queue for the seven bridges was long, and the morning birdsong is worth the 6am start from Cape Coast.',
+    flaggedPhrases: [],
+    reasons: ['Routine sample'],
+    reporters: 1,
+    ageMinutes: 1440,
     contentLabel: 'Review Content',
     type: 'Review',
     severity: 'Low',
@@ -107,6 +162,12 @@ export const initialItems: ModerationItem[] = [
     attraction: 'Larabanga Mosque',
     region: 'Savannah Region',
     snippet: '"Please contact me directly for an exclusive deal and off-platform booking..."',
+    body:
+      'Please contact me directly for an exclusive deal and off-platform booking. Cheaper than the official mosque tour, cash only, no receipts. I can also arrange transport from Tamale.',
+    flaggedPhrases: ['contact me directly', 'off-platform booking', 'cash only, no receipts'],
+    reasons: ['Spam', 'Off-platform payment'],
+    reporters: 4,
+    ageMinutes: 2880,
     contentLabel: 'Flagged: Spam',
     type: 'Description',
     severity: 'High Risk',
@@ -122,6 +183,12 @@ export const initialItems: ModerationItem[] = [
     attraction: 'Manhyia Palace Museum',
     region: 'Ashanti Region',
     snippet: '"New gallery images and updated visitor information are ready for review."',
+    body:
+      'New gallery images and updated visitor information are ready for review. Opening hours are now 9:00–17:00, Tuesday to Sunday, and photography inside the throne room is not permitted.',
+    flaggedPhrases: [],
+    reasons: ['Image submission', 'Hours change'],
+    reporters: 0,
+    ageMinutes: 2900,
     contentLabel: 'Image Submission',
     type: 'Image',
     severity: 'Medium',
@@ -140,6 +207,12 @@ export const initialItems: ModerationItem[] = [
     region: 'Central Region',
     snippet:
       '"The historical site was powerful, but I noticed some inappropriate graffiti in the dungeon area..."',
+    body:
+      'The historical site was powerful, but I noticed some inappropriate graffiti in the dungeon area. Someone had carved names into the wall of the condemned cell — staff should see this photo before more damage is done.',
+    flaggedPhrases: ['inappropriate graffiti', 'carved names into the wall'],
+    reasons: ['Graphic content', 'Site damage'],
+    reporters: 3,
+    ageMinutes: 4320,
     contentLabel: 'Visitor Comment',
     type: 'Comment',
     severity: 'High Risk',
@@ -152,910 +225,980 @@ export const initialItems: ModerationItem[] = [
   },
 ];
 
-const initialPendingCount = initialItems.filter(
-  (item) => item.status === 'Pending' || item.status === 'Flagged',
-).length;
-const initialFlaggedCount = initialItems.filter((item) => item.status === 'Flagged').length;
-const initialCriticalCount = initialItems.filter(
-  (item) =>
-    item.severity === 'High Risk' &&
-    (item.status === 'Pending' || item.status === 'Flagged'),
-).length;
+/* ------------------------------------------------------------------ */
+/*  Shared display helpers (also used by the review detail page)       */
+/* ------------------------------------------------------------------ */
 
-const navigation = [
-  { label: 'National Analytics', icon: 'leaderboard', href: '/admin' },
-  { label: 'Operator Verification', icon: 'verified_user', href: '/admin/operator-verification' },
-  { label: 'Content Moderation', icon: 'gavel', href: '/admin/content-moderation' },
-  { label: 'Tourism Reports', icon: 'description', href: '/admin/revenue-tracking' },
-  { label: 'Portal Settings', icon: 'settings', href: '/admin/settings' },
+export const statusMeta: Record<ModerationStatus, { label: string; tone: Tone }> = {
+  Pending: { label: 'Pending', tone: 'neutral' },
+  Flagged: { label: 'Flagged', tone: 'danger' },
+  Safe: { label: 'Auto-cleared', tone: 'info' },
+  Approved: { label: 'Approved', tone: 'success' },
+  Rejected: { label: 'Removed', tone: 'danger' },
+  Escalated: { label: 'Escalated', tone: 'warning' },
+};
+
+export const isOpenStatus = (status: ModerationStatus) =>
+  status === 'Pending' || status === 'Flagged' || status === 'Safe';
+export const isClosedStatus = (status: ModerationStatus) => status === 'Approved' || status === 'Rejected';
+
+const typeIcon: Record<ContentType, string> = {
+  Review: 'rate_review',
+  Image: 'photo_library',
+  Description: 'storefront',
+  Comment: 'forum',
+};
+
+const severityRank: Record<Severity, number> = { 'High Risk': 0, Medium: 1, Low: 2 };
+
+type Tab = 'open' | 'escalated' | 'resolved' | 'all';
+const TABS: { id: Tab; label: string; match: (status: ModerationStatus) => boolean }[] = [
+  { id: 'open', label: 'Needs review', match: isOpenStatus },
+  { id: 'escalated', label: 'Escalated', match: (status) => status === 'Escalated' },
+  { id: 'resolved', label: 'Resolved', match: isClosedStatus },
+  { id: 'all', label: 'All', match: () => true },
 ];
 
-function Icon({ name, className = '', filled = false }: { name: string; className?: string; filled?: boolean }) {
-  return (
-    <span
-      aria-hidden="true"
-      className={`material-symbols-outlined ${className}`}
-      style={filled ? { fontVariationSettings: "'FILL' 1" } : undefined}
-    >
-      {name}
-    </span>
-  );
-}
+const TYPE_FILTERS: { value: 'All' | ContentType; label: string }[] = [
+  { value: 'All', label: 'All types' },
+  { value: 'Review', label: 'Reviews' },
+  { value: 'Image', label: 'Photos' },
+  { value: 'Description', label: 'Listings' },
+  { value: 'Comment', label: 'Comments' },
+];
+
+const LEAVE_MS = 320;
+
+/* ------------------------------------------------------------------ */
+/*  Queue                                                              */
+/* ------------------------------------------------------------------ */
 
 export function AdminContentModeration() {
+  const router = useRouter();
   const [items, setItems] = useState(initialItems);
   const [search, setSearch] = useState('');
-  const [draftType, setDraftType] = useState('All Content');
-  const [draftSeverity, setDraftSeverity] = useState('All Levels');
-  const [typeFilter, setTypeFilter] = useState('All Content');
-  const [severityFilter, setSeverityFilter] = useState('All Levels');
-  const [page, setPage] = useState(1);
-  const [notice, setNotice] = useState('');
-  const [mobileCategory, setMobileCategory] = useState('All Content');
-  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
-  const pageSize = 3;
+  const [tab, setTab] = useState<Tab>('open');
+  const [typeFilter, setTypeFilter] = useState<'All' | ContentType>('All');
+  const [severityFilter, setSeverityFilter] = useState<'All' | Severity>('All');
+  const [sort, setSort] = useState<'severity' | 'oldest' | 'newest'>('severity');
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [leaving, setLeaving] = useState<Set<string>>(new Set());
+  const [focusIndex, setFocusIndex] = useState(-1);
+  const [confirmRemove, setConfirmRemove] = useState<string[] | null>(null);
+  const [showShortcuts, setShowShortcuts] = useState(false);
+  const { toasts, push, dismiss } = useToasts();
+
+  const searchRef = useRef<HTMLInputElement>(null);
+  const rowLinks = useRef(new Map<string, HTMLAnchorElement>());
 
   useEffect(() => {
     try {
       const savedStatuses = readModerationStatuses();
       setItems((currentItems) =>
-        currentItems.map((item) =>
-          savedStatuses[item.id] ? { ...item, status: savedStatuses[item.id] } : item,
-        ),
+        currentItems.map((item) => (savedStatuses[item.id] ? { ...item, status: savedStatuses[item.id] } : item)),
       );
     } catch {
-      setNotice('Saved moderation decisions could not be loaded.');
+      push('Saved moderation decisions could not be loaded.', 'danger');
     }
-  }, []);
+  }, [push]);
 
-  const filteredItems = useMemo(() => {
+  /* ---- filtering ---- */
+
+  const baseFiltered = useMemo(() => {
     const query = search.trim().toLowerCase();
     return items.filter((item) => {
       const matchesQuery =
         !query ||
-        [item.contributor, item.contributorDetail, item.attraction, item.region, item.snippet, item.contentLabel]
+        [item.id, item.contributor, item.contributorDetail, item.attraction, item.region, item.body, item.contentLabel, ...item.reasons]
           .join(' ')
           .toLowerCase()
           .includes(query);
-      const matchesType = typeFilter === 'All Content' || item.type === typeFilter.slice(0, -1);
-      const matchesSeverity =
-        severityFilter === 'All Levels' ||
-        (severityFilter === 'High Risk' ? item.severity === 'High Risk' : item.severity === severityFilter);
+      const matchesType = typeFilter === 'All' || item.type === typeFilter;
+      const matchesSeverity = severityFilter === 'All' || item.severity === severityFilter;
       return matchesQuery && matchesType && matchesSeverity;
     });
   }, [items, search, severityFilter, typeFilter]);
 
-  const mobileItems = useMemo(() => {
-    const categoryTypes: Record<string, ContentType | null> = {
-      'All Content': null,
-      Reviews: 'Review',
-      Photos: 'Image',
-      Comments: 'Comment',
-    };
-    const type = categoryTypes[mobileCategory];
+  const tabCounts = useMemo(() => {
+    const counts = {} as Record<Tab, number>;
+    TABS.forEach((entry) => {
+      counts[entry.id] = baseFiltered.filter((item) => entry.match(item.status)).length;
+    });
+    return counts;
+  }, [baseFiltered]);
 
-    return filteredItems
-      .filter(
-        (item) =>
-        (!type || item.type === type) &&
-        item.status !== 'Approved' &&
-          item.status !== 'Rejected',
-      )
-      .sort((left, right) => {
-        const priority = (item: ModerationItem) =>
-          item.severity === 'High Risk'
-            ? 0
-            : item.image
-              ? 1
-              : item.type === 'Comment'
-                ? 2
-                : 3;
-        return priority(left) - priority(right);
+  const visibleItems = useMemo(() => {
+    const matcher = TABS.find((entry) => entry.id === tab)!.match;
+    return baseFiltered
+      .filter((item) => matcher(item.status) || leaving.has(item.id))
+      .sort((a, b) => {
+        if (sort === 'oldest') return b.ageMinutes - a.ageMinutes;
+        if (sort === 'newest') return a.ageMinutes - b.ageMinutes;
+        return severityRank[a.severity] - severityRank[b.severity] || b.reporters - a.reporters || a.ageMinutes - b.ageMinutes;
       });
-  }, [filteredItems, mobileCategory]);
+  }, [baseFiltered, leaving, sort, tab]);
 
-  const pageCount = Math.max(1, Math.ceil(filteredItems.length / pageSize));
-  const currentPage = Math.min(page, pageCount);
-  const pageItems = filteredItems.slice((currentPage - 1) * pageSize, currentPage * pageSize);
-  const pendingCount = items.filter((item) => item.status === 'Pending' || item.status === 'Flagged').length;
-  const flaggedCount = items.filter((item) => item.status === 'Flagged').length;
-  const criticalCount = items.filter(
-    (item) =>
-      item.severity === 'High Risk' &&
-      (item.status === 'Pending' || item.status === 'Flagged'),
-  ).length;
+  const actionable = visibleItems.filter((item) => !leaving.has(item.id));
+  const selectedIds = actionable.filter((item) => selected.has(item.id)).map((item) => item.id);
+  const allSelected = actionable.length > 0 && selectedIds.length === actionable.length;
 
-  function applyFilters() {
-    setTypeFilter(draftType);
-    setSeverityFilter(draftSeverity);
-    setPage(1);
-  }
+  /* ---- stats ---- */
 
-  function updateStatus(item: ModerationItem, status: 'Approved' | 'Rejected' | 'Escalated') {
-    let saveFailed = false;
-    try {
-      saveModerationStatus(item.id, status);
-    } catch {
-      saveFailed = true;
-    }
-    setItems((current) => current.map((entry) => (entry.id === item.id ? { ...entry, status } : entry)));
-    setPage(1);
-    setNotice(
-      saveFailed
-        ? 'Decision applied, but could not be saved for later.'
-        : `${item.attraction} content ${status.toLowerCase()}.`,
-    );
-  }
+  const openItems = items.filter((item) => isOpenStatus(item.status));
+  const highSeverityOpen = openItems.filter((item) => item.severity === 'High Risk').length;
+  const reportersOpen = openItems.reduce((sum, item) => sum + item.reporters, 0);
+  const resolvedCount = items.filter((item) => isClosedStatus(item.status)).length;
+  const oldestOpen = openItems.reduce((max, item) => Math.max(max, item.ageMinutes), 0);
+
+  /* ---- decisions ---- */
+
+  const commit = useCallback(
+    (ids: string[], status: ModerationDecision | ModerationStatus, quiet = false) => {
+      let saveFailed = false;
+      ids.forEach((id) => {
+        try {
+          saveModerationStatus(id, status);
+        } catch {
+          saveFailed = true;
+        }
+      });
+      setItems((current) => current.map((entry) => (ids.includes(entry.id) ? { ...entry, status } : entry)));
+      if (saveFailed && !quiet) push('Decision applied, but could not be saved for later.', 'danger');
+      return saveFailed;
+    },
+    [push],
+  );
+
+  const decide = useCallback(
+    (ids: string[], status: ModerationDecision) => {
+      const targets = items.filter((item) => ids.includes(item.id) && !isClosedStatus(item.status));
+      if (targets.length === 0) return;
+      const previous = new Map(targets.map((item) => [item.id, item.status]));
+      const targetIds = targets.map((item) => item.id);
+      const activeTab = TABS.find((entry) => entry.id === tab)!;
+      const willLeave = !activeTab.match(status);
+
+      const finish = () => {
+        const failed = commit(targetIds, status);
+        setLeaving((current) => {
+          const next = new Set(current);
+          targetIds.forEach((id) => next.delete(id));
+          return next;
+        });
+        setSelected((current) => {
+          const next = new Set(current);
+          targetIds.forEach((id) => next.delete(id));
+          return next;
+        });
+        if (failed) return;
+        const verb = status === 'Approved' ? 'approved' : status === 'Rejected' ? 'removed' : 'escalated to regional office';
+        const subject = targets.length === 1 ? `${targets[0].attraction} ${targets[0].type.toLowerCase()}` : `${targets.length} items`;
+        push(`${subject} ${verb}.`, status === 'Rejected' ? 'danger' : 'success', {
+          label: 'Undo',
+          onClick: () => {
+            previous.forEach((prevStatus, id) => commit([id], prevStatus, true));
+            push('Decision undone.', 'neutral');
+          },
+        });
+      };
+
+      if (willLeave) {
+        setLeaving((current) => new Set([...current, ...targetIds]));
+        window.setTimeout(finish, LEAVE_MS);
+      } else {
+        finish();
+      }
+    },
+    [commit, items, push, tab],
+  );
+
+  const requestDecision = useCallback(
+    (ids: string[], status: ModerationDecision) => {
+      if (ids.length === 0) return;
+      if (status === 'Rejected') setConfirmRemove(ids);
+      else decide(ids, status);
+    },
+    [decide],
+  );
+
+  /* ---- selection ---- */
+
+  const toggleSelected = useCallback((id: string) => {
+    setSelected((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
+  const toggleAll = () => {
+    setSelected(allSelected ? new Set() : new Set(actionable.map((item) => item.id)));
+  };
+
+  // Reset selection & focus when the view changes.
+  useEffect(() => {
+    setSelected(new Set());
+    setFocusIndex(-1);
+  }, [tab, typeFilter, severityFilter, search]);
+
+  /* ---- keyboard ---- */
+
+  const focusRow = useCallback(
+    (index: number) => {
+      const item = actionable[index];
+      if (!item) return;
+      setFocusIndex(index);
+      rowLinks.current.get(item.id)?.focus();
+    },
+    [actionable],
+  );
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (confirmRemove) return;
+      if (isTypingTarget(event.target)) {
+        if (event.key === 'Escape' && event.target === searchRef.current) searchRef.current?.blur();
+        return;
+      }
+      const focused = actionable[focusIndex];
+      const targetIds = selectedIds.length > 0 ? selectedIds : focused ? [focused.id] : [];
+
+      switch (event.key) {
+        case 'j':
+        case 'J':
+          event.preventDefault();
+          focusRow(Math.min(actionable.length - 1, focusIndex + 1));
+          break;
+        case 'k':
+        case 'K':
+          event.preventDefault();
+          focusRow(Math.max(0, focusIndex - 1));
+          break;
+        case 'x':
+          if (focused) {
+            event.preventDefault();
+            toggleSelected(focused.id);
+          }
+          break;
+        case 'a':
+          if (targetIds.length) requestDecision(targetIds, 'Approved');
+          break;
+        case 'r':
+          if (targetIds.length) requestDecision(targetIds, 'Rejected');
+          break;
+        case 'e':
+          if (targetIds.length) requestDecision(targetIds, 'Escalated');
+          break;
+        case 'o':
+          if (focused) router.push(`/admin/content-moderation/${encodeURIComponent(focused.id)}`);
+          break;
+        case '/':
+          event.preventDefault();
+          searchRef.current?.focus();
+          break;
+        case '?':
+          setShowShortcuts((value) => !value);
+          break;
+        case 'Escape':
+          setSelected(new Set());
+          setShowShortcuts(false);
+          break;
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [actionable, confirmRemove, focusIndex, focusRow, requestDecision, router, selectedIds, toggleSelected]);
+
+  const firstOpen = [...items]
+    .filter((item) => isOpenStatus(item.status))
+    .sort((a, b) => severityRank[a.severity] - severityRank[b.severity] || b.reporters - a.reporters)[0];
+  const filtersActive = search.trim() !== '' || typeFilter !== 'All' || severityFilter !== 'All';
+  const removeTargets = confirmRemove ? items.filter((item) => confirmRemove.includes(item.id)) : [];
 
   return (
-    <div className="min-h-screen bg-background text-on-surface lg:h-screen lg:overflow-hidden">
-      <aside className="fixed left-0 top-0 z-50 hidden h-screen w-72 flex-col overflow-y-auto border-r border-outline-variant bg-surface py-8 lg:flex">
-        <div className="mb-10 px-8">
-          <a href="/admin" className="font-headline-md text-headline-md font-bold text-primary">GTA Admin</a>
-          <p className="mt-1 text-label-sm uppercase tracking-widest text-outline">Infrastructure Portal</p>
-        </div>
-        <nav aria-label="Admin navigation" className="flex-grow space-y-1">
-          {navigation.map((item) => {
-            const active = item.label === 'Content Moderation';
-            return (
-              <a
-                key={item.label}
-                href={item.href}
-                aria-current={active ? 'page' : undefined}
-                className={`flex items-center gap-4 border-r-4 px-6 py-3 transition-colors duration-200 ${
-                  active
-                    ? 'border-primary bg-primary/5 font-bold text-primary'
-                    : 'border-transparent font-medium text-on-surface-variant hover:bg-surface-container-high'
-                }`}
-              >
-                <Icon name={item.icon} filled={active} />
-                <span className="text-label-lg">{item.label}</span>
-              </a>
-            );
-          })}
-        </nav>
-        <div className="mt-auto px-6">
-          <button
-            type="button"
-            onClick={() => setNotice('Emergency response contact is not configured in this demo.')}
-            className="flex w-full items-center justify-center gap-2 rounded-xl bg-error px-6 py-4 font-bold text-on-error shadow-lg shadow-error/20 transition-transform hover:scale-[1.02] active:scale-95"
-          >
-            <Icon name="emergency_share" />
-            Emergency Response
-          </button>
-        </div>
-      </aside>
-
-      <header className="sticky top-0 z-40 flex items-center justify-between border-b border-outline-variant/30 bg-surface px-4 py-4 shadow-sm lg:hidden">
-        <div className="flex items-center gap-4">
-          <button
-            type="button"
-            aria-label={isMobileMenuOpen ? 'Close admin menu' : 'Open admin menu'}
-            aria-expanded={isMobileMenuOpen}
-            onClick={() => setIsMobileMenuOpen((open) => !open)}
-            className="text-on-surface-variant transition-colors hover:text-primary"
-          >
-            <Icon name={isMobileMenuOpen ? 'close' : 'menu'} />
-          </button>
-          <a href="/admin" className="font-headline-md text-headline-md font-bold text-primary">
-            GhanaXplore
-          </a>
-        </div>
-        <button type="button" aria-label="Notifications" className="relative text-on-surface-variant">
-          <Icon name="notifications" />
-          <span className="absolute right-0 top-0 h-2 w-2 rounded-full bg-error" />
-        </button>
-      </header>
-
-      {isMobileMenuOpen && (
-        <div
-          className="fixed inset-0 z-[70] bg-on-surface/40 lg:hidden"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setIsMobileMenuOpen(false);
-          }}
+    <PortalShell
+      portal="admin"
+      breadcrumbs={[{ label: 'Trust & safety' }, { label: 'Content moderation' }]}
+      topBarActions={
+        <button
+          type="button"
+          onClick={() => setShowShortcuts((value) => !value)}
+          aria-expanded={showShortcuts}
+          className="hidden h-10 items-center gap-2 rounded-xl px-3 text-[13px] text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface md:flex"
         >
-          <nav
-            aria-label="Admin navigation"
-            className="flex h-full w-[min(20rem,85vw)] flex-col bg-surface p-5 shadow-xl"
-          >
-            <div className="mb-6 border-b border-outline-variant/50 pb-5">
-              <p className="font-headline-md text-headline-md font-bold text-primary">GTA Admin</p>
-              <p className="mt-1 text-label-sm uppercase tracking-widest text-outline">Infrastructure Portal</p>
-            </div>
-            <div className="space-y-1">
-              {navigation.map((item) => {
-                const active = item.label === 'Content Moderation';
-                return (
-                  <a
-                    key={item.label}
-                    href={item.href}
-                    aria-current={active ? 'page' : undefined}
-                    onClick={() => setIsMobileMenuOpen(false)}
-                    className={`flex items-center gap-3 rounded-lg px-4 py-3 ${
-                      active ? 'bg-primary/5 font-semibold text-primary' : 'text-on-surface-variant'
-                    }`}
-                  >
-                    <Icon name={item.icon} filled={active} />
-                    {item.label}
-                  </a>
-                );
-              })}
-            </div>
+          <Icon name="keyboard" className="text-[20px]" />
+          Shortcuts
+          <Kbd>?</Kbd>
+        </button>
+      }
+    >
+      <PageHeading
+        eyebrow="Trust & safety"
+        title="Moderation queue"
+        description="Reviews, photos and listing edits that travellers or the automated scan have flagged. Highest-risk items are sorted to the top."
+        actions={
+          firstOpen ? (
+            <Link
+              href={`/admin/content-moderation/${encodeURIComponent(firstOpen.id)}`}
+              className="press group inline-flex items-center gap-2 rounded-xl bg-ink px-5 py-2.5 text-[14px] font-medium text-white transition-colors hover:bg-primary"
+            >
+              Start reviewing
+              <Icon name="arrow_forward" className="text-[18px] transition-transform group-hover:translate-x-0.5" />
+            </Link>
+          ) : undefined
+        }
+      />
+
+      {/* Stats strip */}
+      <section
+        aria-label="Queue summary"
+        className="mb-8 grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-outline-variant/70 bg-outline-variant/70 animate-fade-up md:grid-cols-4"
+        style={{ animationDelay: '120ms' }}
+      >
+        <Stat label="Awaiting review" value={openItems.length} note={`${reportersOpen} traveller reports`} />
+        <Stat
+          label="High severity"
+          value={highSeverityOpen}
+          note={highSeverityOpen ? 'Clear these first' : 'None outstanding'}
+          accent={highSeverityOpen > 0}
+        />
+        <Stat label="Resolved" value={resolvedCount} note="Approved or removed" />
+        <Stat label="Oldest open" value={formatAge(oldestOpen)} note="Target: under 48h" />
+      </section>
+
+      {/* Shortcuts panel */}
+      {showShortcuts && (
+        <div className="mb-6 animate-slide-down rounded-2xl bg-ink p-5 text-white">
+          <div className="mb-3 flex items-center justify-between">
+            <p className="text-[13px] font-semibold uppercase tracking-[0.14em] text-secondary-container">Keyboard</p>
             <button
               type="button"
-              onClick={() => {
-                setNotice('Emergency response contact is not configured in this demo.');
-                setIsMobileMenuOpen(false);
-              }}
-              className="mt-auto flex items-center justify-center gap-2 rounded-xl bg-error px-4 py-3 font-semibold text-on-error"
+              onClick={() => setShowShortcuts(false)}
+              aria-label="Close shortcuts"
+              className="flex h-8 w-8 items-center justify-center rounded-lg text-white/60 hover:bg-white/10 hover:text-white"
             >
-              <Icon name="emergency_share" />
-              Emergency Response
+              <Icon name="close" className="text-[18px]" />
             </button>
-          </nav>
+          </div>
+          <dl className="grid grid-cols-2 gap-x-6 gap-y-2.5 text-[13px] text-white/75 sm:grid-cols-4">
+            {[
+              ['J / K', 'Next / previous'],
+              ['X', 'Select item'],
+              ['A', 'Approve'],
+              ['R', 'Remove'],
+              ['E', 'Escalate'],
+              ['O / Enter', 'Open review'],
+              ['/', 'Search'],
+              ['Esc', 'Clear selection'],
+            ].map(([keys, label]) => (
+              <div key={label} className="flex items-center gap-2">
+                <dt className="flex gap-1">
+                  {keys.split(' / ').map((key) => (
+                    <Kbd key={key} dark>
+                      {key}
+                    </Kbd>
+                  ))}
+                </dt>
+                <dd>{label}</dd>
+              </div>
+            ))}
+          </dl>
         </div>
       )}
 
-      <main className="flex min-h-screen flex-col lg:ml-72 lg:h-screen lg:min-h-0 lg:overflow-hidden">
-        <header className="sticky top-0 z-40 hidden h-16 shrink-0 items-center justify-between border-b border-outline-variant bg-surface-bright px-4 sm:px-6 lg:flex lg:h-20 lg:px-8 xl:px-16">
-          <label className="relative hidden w-full max-w-sm lg:block">
-            <Icon name="search" className="absolute left-3 top-1/2 -translate-y-1/2 text-outline lg:left-4" />
-            <input
-              type="search"
-              value={search}
-              onChange={(event) => {
-                setSearch(event.target.value);
-                setPage(1);
-              }}
-              aria-label="Search moderation history"
-              placeholder="Search moderation history..."
-              className="w-full rounded-full border-none bg-surface-container py-2 pl-10 pr-4 text-sm focus:ring-2 focus:ring-primary/20 lg:pl-12 lg:text-body-md"
-            />
-          </label>
-          <div className="ml-auto flex shrink-0 items-center gap-3 text-on-surface-variant sm:gap-5 lg:ml-4 lg:gap-6">
-            <button type="button" aria-label="Notifications" className="relative rounded-full p-2 hover:bg-surface-container">
-              <Icon name="notifications" />
-              <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-error" />
-            </button>
-            <button type="button" aria-label="Help" className="hidden rounded-full p-2 hover:bg-surface-container sm:block">
-              <Icon name="help" />
-            </button>
-            <button type="button" aria-label="Apps" className="hidden rounded-full p-2 hover:bg-surface-container sm:block">
-              <Icon name="apps" />
-            </button>
-            <span className="hidden h-10 w-px bg-outline-variant sm:block" />
-            <div className="flex items-center gap-3">
-              <div className="hidden text-right xl:block">
-                <p className="text-label-lg leading-none text-on-surface">Kwame Mensah</p>
-                <p className="mt-1 text-label-sm text-outline">Senior Admin</p>
-              </div>
-              <div className="flex h-10 w-10 items-center justify-center rounded-full border-2 border-surface bg-primary-container font-bold text-on-primary-container">
-                KM
-              </div>
-            </div>
-          </div>
-        </header>
-
-        <section className="flex-grow overflow-y-auto bg-surface-container-low p-4 pb-32 sm:p-6 lg:hidden">
-          <div className="mb-6">
-            <h1 className="mb-3 font-headline-lg-mobile text-headline-lg-mobile text-on-surface">
-              Moderation Queue
-            </h1>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center rounded-full bg-primary/10 px-3 py-1 text-label-lg text-primary">
-                {12 + pendingCount - initialPendingCount} Pending Tasks
-              </span>
-              <span className="inline-flex items-center rounded-full bg-secondary-container/20 px-3 py-1 text-label-lg text-on-secondary-container">
-                Critical: {3 + criticalCount - initialCriticalCount}
-              </span>
-            </div>
-          </div>
-
-          <div
-            role="tablist"
-            aria-label="Filter moderation content"
-            className="-mx-4 mb-6 flex gap-2 overflow-x-auto px-4 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-          >
-            {['All Content', 'Reviews', 'Photos', 'Comments'].map((category) => {
-              const isActive = mobileCategory === category;
-              return (
-                <button
-                  key={category}
-                  type="button"
-                  role="tab"
-                  aria-selected={isActive}
-                  onClick={() => setMobileCategory(category)}
-                  className={`shrink-0 whitespace-nowrap rounded-full px-4 py-2 text-label-lg transition-colors ${
-                    isActive
-                      ? 'bg-primary text-on-primary shadow-sm'
-                      : 'border border-outline-variant/30 bg-surface-container text-on-surface-variant'
-                  }`}
-                >
-                  {category}
-                </button>
-              );
-            })}
-          </div>
-
-          {notice && (
-            <p role="status" className="mb-4 rounded-lg bg-primary/10 px-4 py-3 text-sm text-primary">
-              {notice}
-            </p>
-          )}
-
-          <div className="space-y-4">
-            {mobileItems.map((item) => (
-              <MobileModerationCard
-                key={item.id}
-                item={item}
-                onAction={updateStatus}
-              />
-            ))}
-            {mobileItems.length === 0 && <EmptyResults />}
-          </div>
-
-          <p className="mt-8 px-4 text-center text-sm text-on-surface-variant/70">
-            Tip: Swipe right to quickly <span className="font-bold text-primary">Approve</span> or left to{' '}
-            <span className="font-bold text-error">Reject</span>.
-          </p>
-        </section>
-
-        <section className="hidden flex-grow overflow-y-auto bg-surface-container-low p-4 sm:p-6 lg:block lg:p-8 xl:p-10">
-          <div className="mb-7 grid grid-cols-1 gap-4 md:grid-cols-3 lg:mb-10 lg:gap-6">
-            <SummaryCard
-              label="Pending Reviews"
-              value={(1284 + pendingCount - initialPendingCount).toLocaleString('en-US')}
-              detail="+12% from yesterday"
-              icon="pending_actions"
-              color="primary"
-              trendIcon="trending_up"
-            />
-            <SummaryCard
-              label="Reported Content"
-              value={String(42 + flaggedCount - initialFlaggedCount)}
-              detail={flaggedCount > 0 ? 'Requires immediate action' : 'No urgent reports'}
-              icon="report"
-              color="error"
-              trendIcon="priority_high"
-            />
-            <SummaryCard
-              label="Automated Flags"
-              value="312"
-              detail="AI Processing Active"
-              icon="auto_awesome"
-              color="secondary"
-              trendIcon="bolt"
-            />
-          </div>
-
-          <section className="overflow-hidden rounded-3xl border border-outline-variant bg-surface-bright shadow-lg">
-            <div className="flex flex-col items-start justify-between gap-4 border-b border-outline-variant px-5 py-5 lg:flex-row lg:items-center lg:px-8 lg:py-6">
-              <div>
-                <h1 className="font-headline-md text-headline-md text-on-surface">Moderation Queue</h1>
-                <p className="text-sm text-outline lg:text-body-md">Real-time content verification stream</p>
-              </div>
-              <div className="flex w-full flex-wrap items-center gap-2 lg:w-auto lg:gap-3">
-                <label className="flex min-w-[145px] flex-1 items-center rounded-full border border-outline-variant bg-surface-container px-3 py-2 sm:flex-none sm:px-4">
-                  <span className="mr-2 text-label-sm text-outline">Type:</span>
-                  <select
-                    value={draftType}
-                    onChange={(event) => setDraftType(event.target.value)}
-                    aria-label="Filter by content type"
-                    className="min-w-0 flex-1 border-0 bg-transparent p-0 text-sm font-bold focus:ring-0"
-                  >
-                    <option>All Content</option>
-                    <option>Reviews</option>
-                    <option>Images</option>
-                    <option>Descriptions</option>
-                    <option>Comments</option>
-                  </select>
-                </label>
-                <label className="flex min-w-[145px] flex-1 items-center rounded-full border border-outline-variant bg-surface-container px-3 py-2 sm:flex-none sm:px-4">
-                  <span className="mr-2 text-label-sm text-outline">Severity:</span>
-                  <select
-                    value={draftSeverity}
-                    onChange={(event) => setDraftSeverity(event.target.value)}
-                    aria-label="Filter by severity"
-                    className="min-w-0 flex-1 border-0 bg-transparent p-0 text-sm font-bold focus:ring-0"
-                  >
-                    <option>All Levels</option>
-                    <option>High Risk</option>
-                    <option>Medium</option>
-                    <option>Low</option>
-                  </select>
-                </label>
-                <button
-                  type="button"
-                  onClick={applyFilters}
-                  className="flex min-h-10 flex-1 items-center justify-center gap-2 rounded-full bg-primary px-4 py-2 font-bold text-on-primary transition-opacity hover:opacity-90 sm:flex-none sm:px-6"
-                >
-                  <Icon name="filter_list" className="text-sm" />
-                  Apply Filters
-                </button>
-              </div>
-            </div>
-
-            {notice && (
-              <p role="status" className="border-b border-outline-variant bg-primary/5 px-5 py-3 text-sm text-primary lg:px-8">
-                {notice}
-              </p>
-            )}
-
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[1040px] border-collapse text-left">
-                <thead>
-                  <tr className="border-b border-outline-variant bg-surface-container-low">
-                    <th scope="col" className="px-6 py-4 text-xs font-semibold uppercase text-outline xl:px-8">
-                      User &amp; Contributor
-                    </th>
-                    <th scope="col" className="px-6 py-4 text-xs font-semibold uppercase text-outline xl:px-8">
-                      Attraction
-                    </th>
-                    <th scope="col" className="w-1/3 px-6 py-4 text-xs font-semibold uppercase text-outline xl:px-8">
-                      Content Snippet
-                    </th>
-                    <th scope="col" className="px-6 py-4 text-xs font-semibold uppercase text-outline xl:px-8">
-                      Status
-                    </th>
-                    <th scope="col" className="px-6 py-4 text-right text-xs font-semibold uppercase text-outline xl:px-8">
-                      Actions
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-outline-variant/30">
-                  {pageItems.map((item) => (
-                    <ModerationRow key={item.id} item={item} onAction={updateStatus} />
-                  ))}
-                </tbody>
-              </table>
-              {pageItems.length === 0 && <EmptyResults />}
-            </div>
-
-            <div className="flex flex-col items-center justify-between gap-4 border-t border-outline-variant bg-surface-container-low px-5 py-4 sm:flex-row lg:px-8 lg:py-6">
-              <p className="text-center text-label-sm text-outline sm:text-left">
-                Showing {filteredItems.length ? (currentPage - 1) * pageSize + 1 : 0}–
-                {Math.min(currentPage * pageSize, filteredItems.length)} of {filteredItems.length} entries
-              </p>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={currentPage === 1}
-                  onClick={() => setPage((value) => Math.max(1, value - 1))}
-                  className="rounded-lg border border-outline-variant px-3 py-2 text-sm transition-colors hover:bg-surface disabled:opacity-50"
-                >
-                  Previous
-                </button>
-                {Array.from({ length: pageCount }, (_, index) => index + 1).map((pageNumber) => (
-                  <button
-                    key={pageNumber}
-                    type="button"
-                    aria-current={currentPage === pageNumber ? 'page' : undefined}
-                    onClick={() => setPage(pageNumber)}
-                    className={`rounded-lg px-3 py-2 text-sm ${
-                      currentPage === pageNumber
-                        ? 'bg-primary text-on-primary shadow-sm'
-                        : 'border border-outline-variant hover:bg-surface'
-                    }`}
-                  >
-                    {pageNumber}
-                  </button>
-                ))}
-                <button
-                  type="button"
-                  disabled={currentPage === pageCount}
-                  onClick={() => setPage((value) => Math.min(pageCount, value + 1))}
-                  className="rounded-lg border border-outline-variant px-3 py-2 text-sm transition-colors hover:bg-surface disabled:opacity-50"
-                >
-                  Next
-                </button>
-              </div>
-            </div>
-          </section>
-        </section>
-      </main>
-
-      <div className="pointer-events-none fixed bottom-5 right-5 z-40 hidden sm:block lg:bottom-10 lg:right-10">
-        <div className="moderation-glass-card flex items-center gap-3 rounded-full px-5 py-3 shadow-2xl">
-          <span className="relative flex h-3 w-3">
-            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-secondary opacity-75" />
-            <span className="relative inline-flex h-3 w-3 rounded-full bg-secondary" />
+      {/* Toolbar */}
+      <div className="mb-4 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+        <FilterTabs tab={tab} counts={tabCounts} onChange={setTab} />
+        <label className="relative block w-full lg:w-72">
+          <span className="sr-only">Search the queue</span>
+          <Icon name="search" className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[20px] text-outline" />
+          <input
+            ref={searchRef}
+            type="search"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Search attraction, member, reason"
+            className="w-full rounded-xl border border-outline-variant bg-surface-container-lowest py-2.5 pl-10 pr-10 text-[14px] transition placeholder:text-outline focus:border-primary focus:outline-none focus:ring-4 focus:ring-primary/10"
+          />
+          <span className="pointer-events-none absolute right-3 top-1/2 hidden -translate-y-1/2 sm:block">
+            <Kbd>/</Kbd>
           </span>
-          <p className="text-sm text-on-surface">
-            AI Content Scanner Active: <span className="font-bold">42 pkts/sec</span>
-          </p>
+        </label>
+      </div>
+
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <div className="hide-scrollbar -mx-4 flex gap-1.5 overflow-x-auto px-4 sm:mx-0 sm:px-0">
+          {TYPE_FILTERS.map((option) => {
+            const active = typeFilter === option.value;
+            return (
+              <button
+                key={option.value}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setTypeFilter(option.value)}
+                className={`press shrink-0 rounded-full border px-3.5 py-1.5 text-[13px] font-medium transition-colors ${
+                  active
+                    ? 'border-ink bg-ink text-white'
+                    : 'border-outline-variant bg-surface-container-lowest text-on-surface-variant hover:border-on-surface/30 hover:text-on-surface'
+                }`}
+              >
+                {option.label}
+              </button>
+            );
+          })}
+        </div>
+        <div className="ml-auto flex items-center gap-2">
+          <label className="flex items-center gap-1.5 text-[13px] text-on-surface-variant">
+            <span className="hidden sm:inline">Severity</span>
+            <select
+              value={severityFilter}
+              onChange={(event) => setSeverityFilter(event.target.value as 'All' | Severity)}
+              aria-label="Filter by severity"
+              className="rounded-lg border border-outline-variant bg-surface-container-lowest py-1.5 pl-2.5 pr-8 text-[13px] font-medium text-on-surface focus:border-primary focus:outline-none focus:ring-4 focus:ring-primary/10"
+            >
+              <option value="All">Any</option>
+              <option value="High Risk">High</option>
+              <option value="Medium">Medium</option>
+              <option value="Low">Low</option>
+            </select>
+          </label>
+          <label className="flex items-center gap-1.5 text-[13px] text-on-surface-variant">
+            <span className="hidden sm:inline">Sort</span>
+            <select
+              value={sort}
+              onChange={(event) => setSort(event.target.value as typeof sort)}
+              aria-label="Sort queue"
+              className="rounded-lg border border-outline-variant bg-surface-container-lowest py-1.5 pl-2.5 pr-8 text-[13px] font-medium text-on-surface focus:border-primary focus:outline-none focus:ring-4 focus:ring-primary/10"
+            >
+              <option value="severity">Priority</option>
+              <option value="oldest">Oldest first</option>
+              <option value="newest">Newest first</option>
+            </select>
+          </label>
         </div>
       </div>
 
-      <MobileModerationNavigation />
+      {/* Queue list */}
+      <section
+        aria-label="Moderation items"
+        className="overflow-hidden rounded-2xl border border-outline-variant/70 bg-surface-container-lowest"
+      >
+        <div className="flex items-center gap-3 border-b border-outline-variant/70 bg-surface-container-low/60 px-4 py-2.5 sm:px-5">
+          <Checkbox
+            checked={allSelected}
+            indeterminate={selectedIds.length > 0 && !allSelected}
+            onChange={toggleAll}
+            label={allSelected ? 'Deselect all items' : 'Select all visible items'}
+            disabled={actionable.length === 0}
+          />
+          <p className="text-[12px] font-medium uppercase tracking-[0.12em] text-outline">
+            {selectedIds.length > 0 ? (
+              <span className="text-on-surface">{selectedIds.length} selected</span>
+            ) : (
+              <>
+                <span className="tabular">{actionable.length}</span> {actionable.length === 1 ? 'item' : 'items'}
+              </>
+            )}
+          </p>
+          <p className="ml-auto hidden items-center gap-1.5 text-[12px] text-outline md:flex">
+            <Kbd>J</Kbd>
+            <Kbd>K</Kbd> to move
+            <span className="mx-1 text-outline-variant">·</span>
+            <Kbd>X</Kbd> to select
+          </p>
+        </div>
 
+        {visibleItems.length > 0 ? (
+          <ul className="stagger divide-y divide-outline-variant/60">
+            {visibleItems.map((item, index) => (
+              <QueueRow
+                key={item.id}
+                item={item}
+                index={index}
+                leaving={leaving.has(item.id)}
+                selected={selected.has(item.id)}
+                focused={actionable[focusIndex]?.id === item.id}
+                linkRef={(node) => {
+                  if (node) rowLinks.current.set(item.id, node);
+                  else rowLinks.current.delete(item.id);
+                }}
+                onFocus={() => {
+                  const position = actionable.findIndex((entry) => entry.id === item.id);
+                  if (position !== -1) setFocusIndex(position);
+                }}
+                onToggle={() => toggleSelected(item.id)}
+                onDecision={(status) => requestDecision([item.id], status)}
+              />
+            ))}
+          </ul>
+        ) : tab === 'open' && !filtersActive ? (
+          <QueueClear />
+        ) : (
+          <NoMatches
+            onReset={() => {
+              setSearch('');
+              setTypeFilter('All');
+              setSeverityFilter('All');
+            }}
+            canReset={filtersActive}
+          />
+        )}
+      </section>
+
+      <p className="mt-4 text-[12px] leading-relaxed text-outline">
+        Decisions are stored on this device for the demo. Removed content is hidden from the attraction page and the
+        contributor is notified with the reason you select on the review page.
+      </p>
+
+      {/* Bulk action bar */}
+      <div
+        aria-hidden={selectedIds.length === 0}
+        className={`fixed inset-x-3 bottom-4 z-50 mx-auto max-w-xl transition-all duration-500 ease-out-expo sm:bottom-6 lg:left-64 lg:right-0 ${
+          selectedIds.length > 0 ? 'translate-y-0 opacity-100' : 'pointer-events-none translate-y-[140%] opacity-0'
+        }`}
+      >
+        <div className="flex items-center gap-2 rounded-2xl bg-ink p-2 pl-4 text-white shadow-lift">
+          <p className="mr-auto text-[14px]">
+            <span className="tabular font-semibold">{selectedIds.length}</span>
+            <span className="text-white/60"> selected</span>
+          </p>
+          <BulkButton icon="check" label="Approve" hint="A" onClick={() => requestDecision(selectedIds, 'Approved')} />
+          <BulkButton icon="flag" label="Escalate" hint="E" onClick={() => requestDecision(selectedIds, 'Escalated')} />
+          <BulkButton
+            icon="delete"
+            label="Remove"
+            hint="R"
+            danger
+            onClick={() => requestDecision(selectedIds, 'Rejected')}
+          />
+          <button
+            type="button"
+            onClick={() => setSelected(new Set())}
+            aria-label="Clear selection"
+            tabIndex={selectedIds.length ? 0 : -1}
+            className="flex h-9 w-9 items-center justify-center rounded-xl text-white/60 transition-colors hover:bg-white/10 hover:text-white"
+          >
+            <Icon name="close" className="text-[18px]" />
+          </button>
+        </div>
+      </div>
+
+      <ConfirmDialog
+        open={confirmRemove !== null}
+        tone="danger"
+        icon="delete"
+        title={removeTargets.length > 1 ? `Remove ${removeTargets.length} items?` : 'Remove this content?'}
+        description={
+          removeTargets.length === 1 ? (
+            <>
+              <span className="font-medium text-on-surface">{removeTargets[0].contributor}</span>’s{' '}
+              {removeTargets[0].type.toLowerCase()} on {removeTargets[0].attraction} will be hidden and they’ll be notified.
+            </>
+          ) : (
+            'Each item will be hidden from its attraction page and the contributors will be notified.'
+          )
+        }
+        confirmLabel={removeTargets.length > 1 ? `Remove ${removeTargets.length}` : 'Remove content'}
+        onClose={() => setConfirmRemove(null)}
+        onConfirm={() => {
+          if (confirmRemove) decide(confirmRemove, 'Rejected');
+          setConfirmRemove(null);
+        }}
+      />
+
+      <ToastViewport toasts={toasts} onDismiss={dismiss} raised={selectedIds.length > 0} />
+    </PortalShell>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/*  Pieces                                                             */
+/* ------------------------------------------------------------------ */
+
+export function formatAge(minutes: number) {
+  if (minutes <= 0) return '—';
+  if (minutes < 60) return `${minutes}m`;
+  if (minutes < 60 * 24) return `${Math.round(minutes / 60)}h`;
+  return `${Math.round(minutes / (60 * 24))}d`;
+}
+
+function Stat({ label, value, note, accent = false }: { label: string; value: number | string; note: string; accent?: boolean }) {
+  return (
+    <div className="bg-surface-container-lowest p-4 sm:p-5">
+      <p className="text-[12px] font-medium text-on-surface-variant">{label}</p>
+      <p
+        className={`mt-1.5 font-display text-[30px] font-medium leading-none tracking-tight tabular md:text-[34px] ${
+          accent ? 'text-error' : 'text-on-surface'
+        }`}
+      >
+        {value}
+      </p>
+      <p className="mt-2 text-[12px] text-outline">{note}</p>
     </div>
   );
 }
 
-function SummaryCard({
-  label,
-  value,
-  detail,
-  icon,
-  color,
-  trendIcon,
-}: {
-  label: string;
-  value: string;
-  detail: string;
-  icon: string;
-  color: 'primary' | 'error' | 'secondary';
-  trendIcon: string;
-}) {
-  const styles = {
-    primary: {
-      text: 'text-primary',
-      pale: 'bg-primary/10',
-      icon: 'text-primary',
-    },
-    error: {
-      text: 'text-error',
-      pale: 'bg-error/10',
-      icon: 'text-error',
-    },
-    secondary: {
-      text: 'text-secondary',
-      pale: 'bg-secondary/10',
-      icon: 'text-secondary',
-    },
-  }[color];
+function FilterTabs({ tab, counts, onChange }: { tab: Tab; counts: Record<Tab, number>; onChange: (tab: Tab) => void }) {
+  const listRef = useRef<HTMLDivElement>(null);
+  const [indicator, setIndicator] = useState<{ left: number; width: number } | null>(null);
 
-  return (
-    <article className="flex items-center justify-between rounded-2xl border border-outline-variant bg-surface-bright p-5 shadow-sm sm:p-6">
-      <div className="min-w-0">
-        <p className="text-xs font-medium uppercase tracking-wider text-outline sm:text-label-lg">{label}</p>
-        <p className={`mt-2 font-display text-4xl ${styles.text}`}>{value}</p>
-        <p className={`mt-2 flex items-center gap-1 text-label-sm ${styles.text}`}>
-          <Icon name={trendIcon} className="text-[16px]" />
-          {detail}
-        </p>
-      </div>
-      <div className={`ml-3 flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl sm:h-16 sm:w-16 ${styles.pale} ${styles.icon}`}>
-        <Icon name={icon} className="text-3xl" />
-      </div>
-    </article>
-  );
-}
+  useEffect(() => {
+    const measure = () => {
+      const node = listRef.current?.querySelector<HTMLButtonElement>(`[data-tab="${tab}"]`);
+      if (node) setIndicator({ left: node.offsetLeft, width: node.offsetWidth });
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, [tab, counts]);
 
-function ModerationRow({
-  item,
-  onAction,
-}: {
-  item: ModerationItem;
-  onAction: (item: ModerationItem, status: 'Approved' | 'Rejected' | 'Escalated') => void;
-}) {
-  const statusStyles: Record<ModerationStatus, string> = {
-    Pending: 'bg-surface-container-highest text-on-surface-variant',
-    Flagged: 'bg-error-container text-on-error-container',
-    Safe: 'bg-on-primary-container text-primary-container',
-    Approved: 'bg-primary/10 text-primary',
-    Rejected: 'bg-error-container text-error',
-    Escalated: 'bg-secondary-container/30 text-on-secondary-container',
-  };
-  const statusIcon: Record<ModerationStatus, string> = {
-    Pending: 'hourglass_empty',
-    Flagged: 'warning',
-    Safe: 'verified',
-    Approved: 'check_circle',
-    Rejected: 'cancel',
-    Escalated: 'flag',
+  const onKeyDown = (event: ReactKeyboardEvent) => {
+    if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+    event.preventDefault();
+    const index = TABS.findIndex((entry) => entry.id === tab);
+    const next = TABS[(index + (event.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length];
+    onChange(next.id);
+    listRef.current?.querySelector<HTMLButtonElement>(`[data-tab="${next.id}"]`)?.focus();
   };
 
   return (
-    <tr className="group transition-colors hover:bg-primary/5">
-      <td className="px-6 py-5 xl:px-8">
-        <div className="flex items-center gap-3">
-          <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full font-bold ${item.avatar}`}>
-            {item.initials}
-          </div>
-          <div>
-            <p className="whitespace-nowrap text-label-lg text-on-surface">{item.contributor}</p>
-            <p className="whitespace-nowrap text-label-sm text-outline">{item.contributorDetail}</p>
-          </div>
-        </div>
-      </td>
-      <td className="px-6 py-5 xl:px-8">
-        <div className="flex flex-col">
-          <span className="whitespace-nowrap text-label-lg text-on-surface">{item.attraction}</span>
-          <span className="flex items-center gap-1 whitespace-nowrap text-label-sm text-outline">
-            <Icon name="location_on" className="text-[14px]" />
-            {item.region}
-          </span>
-        </div>
-      </td>
-      <td className="px-6 py-5 xl:px-8">
-        <div className="flex gap-4">
-          {item.image && (
-            <div className="relative h-20 w-20 shrink-0 overflow-visible rounded-xl bg-surface-variant">
-              <img src={item.image} alt={`${item.attraction} submitted image`} className="h-full w-full rounded-xl object-cover" />
-              <span className="absolute -right-2 -top-2 rounded-full border border-surface bg-secondary-container px-2 text-[10px] font-semibold text-on-secondary-container">
-                IMAGE
-              </span>
-            </div>
-          )}
-          <div className="min-w-[220px]">
-            <p className={`line-clamp-2 text-sm italic ${item.severity === 'High Risk' ? 'text-error not-italic' : 'text-on-surface-variant'}`}>
-              {item.snippet}
-            </p>
-            <p
-              className={`mt-1 text-label-sm font-bold ${
-                item.severity === 'High Risk'
-                  ? 'text-error'
-                  : item.type === 'Description'
-                    ? 'text-tertiary'
-                    : 'text-primary'
+    <div className="hide-scrollbar -mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
+      <div
+        ref={listRef}
+        role="tablist"
+        aria-label="Queue status"
+        onKeyDown={onKeyDown}
+        className="relative flex w-max gap-1 border-b border-outline-variant/70"
+      >
+        {TABS.map((entry) => {
+          const active = entry.id === tab;
+          return (
+            <button
+              key={entry.id}
+              data-tab={entry.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              tabIndex={active ? 0 : -1}
+              onClick={() => onChange(entry.id)}
+              className={`flex items-center gap-2 rounded-t-lg px-3 pb-3 pt-2 text-[14px] font-medium transition-colors focus:outline-none focus-visible:bg-surface-container ${
+                active ? 'text-on-surface' : 'text-on-surface-variant hover:text-on-surface'
               }`}
             >
-              {item.contentLabel}
-            </p>
-          </div>
-        </div>
-      </td>
-      <td className="px-6 py-5 xl:px-8">
-        <span className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-label-sm ${statusStyles[item.status]}`}>
-          <Icon name={statusIcon[item.status]} className="text-[16px]" filled={item.status === 'Flagged' || item.status === 'Safe'} />
-          {item.status}
-        </span>
-      </td>
-      <td className="px-6 py-5">
-        <div className="flex items-center justify-end gap-1 opacity-70 transition-all duration-200 group-hover:translate-x-0 group-hover:opacity-100 focus-within:opacity-100">
-          <button
-            type="button"
-            aria-label={`Approve ${item.attraction} content`}
-            title="Approve"
-            onClick={() => onAction(item, 'Approved')}
-            disabled={item.status === 'Approved' || item.status === 'Rejected'}
-            className="rounded-full p-2 text-primary hover:bg-primary/10 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            <Icon name="check_circle" />
-          </button>
-          <Link
-            href={`/admin/content-moderation/${encodeURIComponent(item.id)}`}
-            aria-label={`Review details for ${item.attraction}`}
-            title="Review details"
-            className="rounded-full p-2 text-on-surface-variant hover:bg-surface-container"
-          >
-            <Icon name="visibility" />
-          </Link>
-          <button
-            type="button"
-            aria-label={`Reject ${item.attraction} content`}
-            title="Reject"
-            onClick={() => onAction(item, 'Rejected')}
-            disabled={item.status === 'Approved' || item.status === 'Rejected'}
-            className="rounded-full p-2 text-error hover:bg-error/10 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            <Icon name="cancel" />
-          </button>
-          <button
-            type="button"
-            aria-label={`Escalate ${item.attraction} content`}
-            title="Escalate"
-            onClick={() => onAction(item, 'Escalated')}
-            disabled={item.status === 'Approved' || item.status === 'Rejected' || item.status === 'Escalated'}
-            className="rounded-full p-2 text-secondary hover:bg-secondary/10 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            <Icon name="flag" />
-          </button>
-        </div>
-      </td>
-    </tr>
+              {entry.label}
+              <span
+                className={`tabular min-w-[22px] rounded-full px-1.5 py-0.5 text-center text-[11px] font-semibold transition-colors ${
+                  active
+                    ? entry.id === 'open' && counts.open > 0
+                      ? 'bg-clay text-white'
+                      : 'bg-ink text-white'
+                    : 'bg-surface-container text-on-surface-variant'
+                }`}
+              >
+                {counts[entry.id]}
+              </span>
+            </button>
+          );
+        })}
+        {indicator && (
+          <span
+            aria-hidden="true"
+            className="absolute -bottom-px h-[2px] rounded-full bg-ink transition-all duration-500 ease-out-expo"
+            style={{ left: indicator.left, width: indicator.width }}
+          />
+        )}
+      </div>
+    </div>
   );
 }
 
-function MobileModerationCard({
+function Checkbox({
+  checked,
+  indeterminate = false,
+  onChange,
+  label,
+  disabled = false,
+}: {
+  checked: boolean;
+  indeterminate?: boolean;
+  onChange: () => void;
+  label: string;
+  disabled?: boolean;
+}) {
+  return (
+    <label className={`relative z-10 flex h-6 w-6 shrink-0 items-center justify-center ${disabled ? 'opacity-40' : 'cursor-pointer'}`}>
+      <input
+        type="checkbox"
+        checked={checked}
+        disabled={disabled}
+        onChange={onChange}
+        aria-label={label}
+        ref={(node) => {
+          if (node) node.indeterminate = indeterminate;
+        }}
+        className="peer sr-only"
+      />
+      <span
+        aria-hidden="true"
+        className={`flex h-[18px] w-[18px] items-center justify-center rounded-[5px] border transition-all duration-200 peer-focus-visible:ring-4 peer-focus-visible:ring-primary/20 ${
+          checked || indeterminate
+            ? 'border-ink bg-ink text-white'
+            : 'border-outline bg-surface-container-lowest hover:border-on-surface'
+        }`}
+      >
+        {(checked || indeterminate) && (
+          <Icon name={indeterminate ? 'remove' : 'check'} className="animate-scale-in text-[14px] font-bold" />
+        )}
+      </span>
+    </label>
+  );
+}
+
+function QueueRow({
   item,
-  onAction,
+  index,
+  leaving,
+  selected,
+  focused,
+  linkRef,
+  onFocus,
+  onToggle,
+  onDecision,
 }: {
   item: ModerationItem;
-  onAction: (item: ModerationItem, status: 'Approved' | 'Rejected' | 'Escalated') => void;
+  index: number;
+  leaving: boolean;
+  selected: boolean;
+  focused: boolean;
+  linkRef: (node: HTMLAnchorElement | null) => void;
+  onFocus: () => void;
+  onToggle: () => void;
+  onDecision: (status: ModerationDecision) => void;
 }) {
-  const [offset, setOffset] = useState(0);
-  const [isMenuOpen, setIsMenuOpen] = useState(false);
-  const touchStartX = useRef<number | null>(null);
-
-  const badgeLabel =
-    item.severity === 'High Risk'
-      ? 'High Risk'
-      : item.contributorDetail.startsWith('New Member')
-        ? 'New User'
-        : item.status === 'Safe'
-          ? 'Safe'
-          : 'Standard';
-  const badgeColor =
-    badgeLabel === 'High Risk'
-      ? 'bg-secondary-fixed text-on-secondary-fixed'
-      : badgeLabel === 'New User'
-        ? 'bg-tertiary-fixed text-on-tertiary-fixed'
-        : badgeLabel === 'Safe'
-          ? 'bg-primary/10 text-primary'
-          : 'bg-surface-variant text-on-surface-variant';
-
-  function finishSwipe() {
-    if (offset > 80) {
-      onAction(item, 'Approved');
-    } else if (offset < -80) {
-      onAction(item, 'Rejected');
-    }
-
-    touchStartX.current = null;
-    setOffset(0);
-  }
+  const closed = isClosedStatus(item.status);
+  const meta = statusMeta[item.status];
+  const href = `/admin/content-moderation/${encodeURIComponent(item.id)}`;
 
   return (
-    <article className="relative overflow-hidden rounded-xl border border-outline-variant/20 bg-surface-container-low shadow-[0px_4px_20px_rgba(0,0,0,0.05)]">
-      <div
-        aria-hidden="true"
-        className="absolute inset-y-0 left-0 flex w-24 items-center justify-center bg-primary/15 text-primary"
-      >
-        <Icon name="check_circle" className="text-2xl" filled />
-      </div>
-      <div
-        aria-hidden="true"
-        className="absolute inset-y-0 right-0 flex w-24 items-center justify-center bg-error/15 text-error"
-      >
-        <Icon name="cancel" className="text-2xl" filled />
-      </div>
-      <div
-        onTouchStart={(event) => {
-          touchStartX.current = event.touches[0]?.clientX ?? null;
-        }}
-        onTouchMove={(event) => {
-          if (touchStartX.current === null) return;
-          const currentX = event.touches[0]?.clientX;
-          if (currentX === undefined) return;
-          setOffset(Math.max(-100, Math.min(100, currentX - touchStartX.current)));
-        }}
-        onTouchEnd={finishSwipe}
-        onTouchCancel={() => {
-          touchStartX.current = null;
-          setOffset(0);
-        }}
-        style={{ transform: `translateX(${offset}px)`, touchAction: 'pan-y' }}
-        className="relative z-10 bg-surface p-5 transition-transform duration-200"
-      >
-        <div className="mb-4 flex items-start justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-3">
-            {item.portrait ? (
-              <img
-                src={item.portrait}
-                alt=""
-                className="h-12 w-12 shrink-0 rounded-full border-2 border-primary-fixed object-cover"
-              />
+    <li
+      style={{ ['--i' as string]: Math.min(index, 8) }}
+      className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out-quart ${
+        leaving ? 'grid-rows-[0fr] opacity-0' : 'grid-rows-[1fr] opacity-100'
+      }`}
+    >
+      <div className="min-h-0 overflow-hidden">
+        <div
+          className={`group relative flex gap-3 px-4 py-4 transition-[background-color,transform] duration-300 sm:gap-4 sm:px-5 ${
+            leaving ? 'translate-x-6' : ''
+          } ${selected ? 'bg-primary/[0.05]' : focused ? 'bg-surface-container-low' : 'hover:bg-surface-container-low'}`}
+        >
+          {/* focus / selection rail */}
+          <span
+            aria-hidden="true"
+            className={`absolute inset-y-2 left-0 w-[3px] rounded-r-full transition-all duration-300 ${
+              selected ? 'bg-primary' : focused ? 'bg-ink' : 'scale-y-0 bg-transparent'
+            }`}
+          />
+
+          <div className="flex flex-col items-center gap-3 pt-0.5">
+            <Checkbox
+              checked={selected}
+              onChange={onToggle}
+              label={`Select ${item.attraction} ${item.type.toLowerCase()}`}
+              disabled={closed || leaving}
+            />
+          </div>
+
+          {/* Thumbnail */}
+          <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-xl bg-surface-container sm:h-16 sm:w-16">
+            {item.image ? (
+              <img src={item.image} alt="" loading="lazy" className="h-full w-full object-cover" />
+            ) : item.portrait ? (
+              <img src={item.portrait} alt="" loading="lazy" className="h-full w-full object-cover" />
             ) : (
-              <span className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full font-bold ${item.avatar}`}>
+              <span className={`flex h-full w-full items-center justify-center font-display text-[18px] font-medium ${item.avatar}`}>
                 {item.initials}
               </span>
             )}
-            <div className="min-w-0">
-              <p className="truncate text-label-lg text-on-surface">{item.contributor}</p>
-              <p className="text-xs text-on-surface-variant">Reported {item.reportedAt}</p>
+            <span className="absolute bottom-1 right-1 flex h-5 w-5 items-center justify-center rounded-md bg-ink/80 text-white">
+              <Icon name={typeIcon[item.type]} className="text-[13px]" />
+            </span>
+          </div>
+
+          {/* Body */}
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <Link
+                ref={linkRef}
+                href={href}
+                onFocus={onFocus}
+                className="truncate text-[15px] font-semibold text-on-surface after:absolute after:inset-0 after:content-[''] focus:outline-none"
+              >
+                {item.attraction}
+              </Link>
+              <span className="text-[13px] text-outline">
+                {item.type} · <span className="tabular">{item.id}</span>
+              </span>
+            </div>
+            <p className="mt-1 line-clamp-2 text-[14px] leading-relaxed text-on-surface-variant">{item.snippet}</p>
+            <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-2 text-[12px] text-on-surface-variant">
+              <span className="flex flex-wrap gap-1.5">
+                {item.reasons.map((reason) => (
+                  <span
+                    key={reason}
+                    className={`rounded-md px-1.5 py-0.5 font-medium ${
+                      item.severity === 'High Risk' ? 'bg-error/[0.08] text-error' : 'bg-surface-container text-on-surface-variant'
+                    }`}
+                  >
+                    {reason}
+                  </span>
+                ))}
+              </span>
+              <span className="flex items-center gap-1">
+                <Icon name={item.reporters ? 'group' : 'smart_toy'} className="text-[15px] text-outline" />
+                {item.reporters ? (
+                  <>
+                    <span className="tabular">{item.reporters}</span> {item.reporters === 1 ? 'report' : 'reports'}
+                  </>
+                ) : (
+                  'Auto-flag'
+                )}
+              </span>
+              <span className="text-outline">
+                {item.contributor} · {item.reportedAt}
+              </span>
             </div>
           </div>
-          <span className={`shrink-0 rounded px-2 py-1 text-[10px] font-bold uppercase ${badgeColor}`}>
-            {badgeLabel}
-          </span>
-        </div>
 
-        <div className="mb-4">
-          <p className="mb-1 text-label-sm text-primary">
-            Attraction: {item.attraction}
-          </p>
-          {item.image ? (
-            <div className="flex gap-2 overflow-x-auto">
-              <div className="h-20 w-20 shrink-0 overflow-hidden rounded-lg">
-                <img
-                  src={item.image}
-                  alt={`Submitted image for ${item.attraction}`}
-                  className="h-full w-full object-cover"
+          {/* Right column */}
+          <div className="flex shrink-0 flex-col items-end justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <SeverityMeter level={item.severity} />
+              <span className="hidden sm:inline-flex">
+                <Pill tone={meta.tone} live={item.status === 'Flagged'}>
+                  {meta.label}
+                </Pill>
+              </span>
+            </div>
+            <span className="tabular text-[12px] text-outline sm:hidden">{formatAge(item.ageMinutes)}</span>
+            {!closed && (
+              <div className="relative z-10 flex items-center gap-0.5 transition-opacity duration-200 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
+                <RowAction icon="check" label={`Approve ${item.attraction} ${item.type.toLowerCase()}`} onClick={() => onDecision('Approved')} tone="primary" />
+                <RowAction
+                  icon="flag"
+                  label={`Escalate ${item.attraction} ${item.type.toLowerCase()}`}
+                  onClick={() => onDecision('Escalated')}
+                  tone="warning"
+                  disabled={item.status === 'Escalated'}
                 />
+                <RowAction icon="delete" label={`Remove ${item.attraction} ${item.type.toLowerCase()}`} onClick={() => onDecision('Rejected')} tone="danger" />
               </div>
-              <p className="line-clamp-3 self-center text-sm text-on-surface-variant">
-                {item.snippet}
-              </p>
-            </div>
-          ) : (
-            <p className={`line-clamp-2 text-sm leading-6 text-on-surface-variant ${item.severity === 'High Risk' ? 'italic' : ''}`}>
-              {item.snippet}
-            </p>
-          )}
-          {item.severity === 'High Risk' && (
-            <p className="mt-1 text-xs font-bold text-error">{item.contentLabel}</p>
-          )}
-        </div>
-
-        <div className="flex gap-3">
-          <Link
-            href={`/admin/content-moderation/${encodeURIComponent(item.id)}`}
-            className="flex min-h-11 flex-1 items-center justify-center gap-2 rounded-lg bg-primary px-4 py-3 text-label-lg text-on-primary transition-all active:scale-95"
-          >
-            Review Details
-          </Link>
-          <button
-            type="button"
-            aria-label={`More actions for ${item.attraction}`}
-            aria-expanded={isMenuOpen}
-            onClick={() => setIsMenuOpen((open) => !open)}
-            className="flex h-11 w-12 shrink-0 items-center justify-center rounded-lg border border-outline-variant text-on-surface-variant transition-colors hover:bg-surface-variant"
-          >
-            <Icon name="more_vert" />
-          </button>
-        </div>
-
-        {isMenuOpen && (
-          <div className="mt-3 grid grid-cols-3 gap-2 border-t border-outline-variant/50 pt-3">
-            <button
-              type="button"
-              onClick={() => onAction(item, 'Approved')}
-              className="rounded-lg bg-primary/10 px-2 py-2 text-xs font-semibold text-primary"
-            >
-              Approve
-            </button>
-            <button
-              type="button"
-              onClick={() => onAction(item, 'Rejected')}
-              className="rounded-lg bg-error/10 px-2 py-2 text-xs font-semibold text-error"
-            >
-              Reject
-            </button>
-            <button
-              type="button"
-              onClick={() => onAction(item, 'Escalated')}
-              className="rounded-lg bg-secondary/10 px-2 py-2 text-xs font-semibold text-secondary"
-            >
-              Escalate
-            </button>
+            )}
+            {closed && (
+              <span className="sm:hidden">
+                <Pill tone={meta.tone}>{meta.label}</Pill>
+              </span>
+            )}
           </div>
-        )}
+        </div>
       </div>
-    </article>
+    </li>
   );
 }
 
-function MobileModerationNavigation() {
+function RowAction({
+  icon,
+  label,
+  onClick,
+  tone,
+  disabled = false,
+}: {
+  icon: string;
+  label: string;
+  onClick: () => void;
+  tone: 'primary' | 'danger' | 'warning';
+  disabled?: boolean;
+}) {
+  const hover =
+    tone === 'primary' ? 'hover:bg-primary/10 hover:text-primary' : tone === 'danger' ? 'hover:bg-error/10 hover:text-error' : 'hover:bg-secondary-container/30 hover:text-secondary';
   return (
-    <nav
-      aria-label="Admin navigation"
-      className="fixed bottom-0 z-50 flex w-full items-center justify-around border-t border-outline-variant/20 bg-surface px-2 pt-3 shadow-[0px_-4px_20px_rgba(0,0,0,0.05)] [padding-bottom:max(0.75rem,env(safe-area-inset-bottom))] lg:hidden"
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      onClick={onClick}
+      disabled={disabled}
+      className={`press flex h-9 w-9 items-center justify-center rounded-lg text-on-surface-variant transition-colors disabled:pointer-events-none disabled:opacity-30 ${hover}`}
     >
-      {[
-        { label: 'Analytics', icon: 'analytics', href: '/admin' },
-        { label: 'Verify', icon: 'verified_user', href: '/admin/operator-verification' },
-        { label: 'Mod', icon: 'gavel', href: '/admin/content-moderation' },
-        { label: 'Profile', icon: 'person', href: '/admin/settings' },
-      ].map((item) => {
-        const active = item.label === 'Mod';
-        return (
-          <a
-            key={item.label}
-            href={item.href}
-            aria-current={active ? 'page' : undefined}
-            className={`flex min-w-16 flex-col items-center justify-center rounded-xl px-3 py-1 ${
-              active
-                ? 'scale-95 bg-primary-container font-bold text-on-primary-container'
-                : 'text-on-surface-variant transition-colors hover:bg-surface-variant'
-            }`}
-          >
-            <Icon name={item.icon} filled={active} />
-            <span className="mt-0.5 text-label-sm">{item.label}</span>
-          </a>
-        );
-      })}
-    </nav>
+      <Icon name={icon} className="text-[19px]" />
+    </button>
   );
 }
 
-function EmptyResults() {
+function BulkButton({
+  icon,
+  label,
+  hint,
+  onClick,
+  danger = false,
+}: {
+  icon: string;
+  label: string;
+  hint: string;
+  onClick: () => void;
+  danger?: boolean;
+}) {
   return (
-    <div className="px-6 py-12 text-center">
-      <Icon name="search_off" className="text-3xl text-outline" />
-      <p className="mt-2 font-medium">No content found</p>
-      <p className="mt-1 text-sm text-on-surface-variant">Try adjusting your search or filters.</p>
+    <button
+      type="button"
+      onClick={onClick}
+      className={`press flex h-9 items-center gap-1.5 rounded-xl px-3 text-[13px] font-medium transition-colors ${
+        danger ? 'bg-error/90 text-white hover:bg-error' : 'bg-white/10 text-white hover:bg-white/20'
+      }`}
+    >
+      <Icon name={icon} className="text-[18px]" />
+      <span className="hidden sm:inline">{label}</span>
+      <span className="sr-only sm:hidden">{label}</span>
+      <span className="ml-0.5 hidden md:inline-flex">
+        <Kbd dark>{hint}</Kbd>
+      </span>
+    </button>
+  );
+}
+
+function QueueClear() {
+  return (
+    <div className="flex flex-col items-center px-6 py-16 text-center animate-fade-up">
+      <span className="relative flex h-16 w-16 items-center justify-center rounded-full bg-primary/10 text-primary">
+        <Icon name="done_all" className="text-[30px]" />
+      </span>
+      <h2 className="mt-5 font-display text-[26px] font-medium tracking-tight text-on-surface">Queue clear</h2>
+      <p className="mt-2 max-w-sm text-[14px] leading-relaxed text-on-surface-variant">
+        Nothing is waiting for a decision. New traveller reports usually arrive after the evening rush at Kakum and Cape
+        Coast — check back then.
+      </p>
+      <div className="kente-rule mt-8 w-24 rounded-full" />
+    </div>
+  );
+}
+
+function NoMatches({ onReset, canReset }: { onReset: () => void; canReset: boolean }) {
+  return (
+    <div className="flex flex-col items-center px-6 py-14 text-center">
+      <Icon name="filter_alt_off" className="text-[30px] text-outline" />
+      <p className="mt-3 text-[15px] font-semibold text-on-surface">Nothing matches this view</p>
+      <p className="mt-1 text-[14px] text-on-surface-variant">Try another tab, or loosen the type and severity filters.</p>
+      {canReset && (
+        <button
+          type="button"
+          onClick={onReset}
+          className="press mt-5 rounded-xl border border-outline-variant bg-surface-container-lowest px-4 py-2 text-[13px] font-medium hover:border-on-surface/30"
+        >
+          Reset filters
+        </button>
+      )}
     </div>
   );
 }

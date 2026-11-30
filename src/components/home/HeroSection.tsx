@@ -1,228 +1,330 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useState, useTransition, type FormEvent } from 'react';
+import { useRouter } from 'next/navigation';
+import { CreepyButton } from '@/components/ui/CreepyButton';
+import { useLocaleHref } from './useLocaleHref';
+
+// Put the compressed video and a poster frame in /public/videos/
+const HERO_VIDEO = '/videos/hero.mp4';
+const HERO_POSTER = '/videos/hero-poster.jpg';
+
+const REGIONS = [
+  'Greater Accra',
+  'Ashanti',
+  'Central',
+  'Western',
+  'Western North',
+  'Eastern',
+  'Volta',
+  'Oti',
+  'Bono',
+  'Bono East',
+  'Ahafo',
+  'Northern',
+  'Savannah',
+  'North East',
+  'Upper East',
+  'Upper West',
+];
+
+const SUGGESTIONS = ['Wli Falls', 'Cape Coast Castle', 'Mole safari', 'Nzulezo stilt village'];
+
+const HEADLINE = ['Your local guide,', 'to the heart of', 'Ghana'];
+
+const slugify = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+
+// Floating orbs for atmospheric sunset, ocean & lush forest depth
+const ORBS = [
+  { size: 360, x: 16, y: 22, opacity: 0.16, delay: 0, color: 'rgba(234, 106, 21, 0.55)' },
+  { size: 280, x: 78, y: 58, opacity: 0.16, delay: 2, color: 'rgba(2, 132, 199, 0.5)' },
+  { size: 220, x: 84, y: 18, opacity: 0.14, delay: 4, color: 'rgba(245, 183, 0, 0.55)' },
+  { size: 260, x: 48, y: 78, opacity: 0.14, delay: 1, color: 'rgba(11, 102, 35, 0.55)' },
+];
 
 export function HeroSection() {
+  const router = useRouter();
+  const href = useLocaleHref();
   const [region, setRegion] = useState('');
-  const [activity, setActivity] = useState('');
+  const [query, setQuery] = useState('');
+  const [isPending, startTransition] = useTransition();
 
-  const desktopRef = useRef<HTMLElement>(null);
-  const mobileRef = useRef<HTMLElement>(null);
-  const [desktopVisible, setDesktopVisible] = useState(false);
-  const [mobileVisible, setMobileVisible] = useState(false);
+  const go = (q: string, r: string) => {
+    const params = new URLSearchParams();
+    if (q.trim()) params.set('q', q.trim());
+    if (r) params.set('region', slugify(r));
+    const qs = params.toString();
+    startTransition(() => {
+      router.push(href('/attractions') + (qs ? `?${qs}` : ''));
+    });
+  };
 
-  useEffect(() => {
-    const observerOptions: IntersectionObserverInit = {
-      threshold: 0.25,
-    };
-
-    const makeObserver = (setVisible: (v: boolean) => void) =>
-      new IntersectionObserver((entries) => {
-        entries.forEach((entry) => {
-          setVisible(entry.isIntersecting);
-        });
-      }, observerOptions);
-
-    const desktopObserver = makeObserver(setDesktopVisible);
-    const mobileObserver = makeObserver(setMobileVisible);
-
-    if (desktopRef.current) desktopObserver.observe(desktopRef.current);
-    if (mobileRef.current) mobileObserver.observe(mobileRef.current);
-
-    return () => {
-      desktopObserver.disconnect();
-      mobileObserver.disconnect();
-    };
-  }, []);
-
-  const handleSearch = (e: React.FormEvent) => {
+  const handleSearch = (e: FormEvent) => {
     e.preventDefault();
-    alert(`Searching for: ${region || 'All Regions'} ${activity ? '| ' + activity : ''}`);
+    go(query, region);
   };
 
   return (
-    <>
-      <style jsx>{`
-        @keyframes heroKenBurns {
-          0% {
-            transform: scale(1.04);
-          }
-          100% {
-            transform: scale(1.14);
-          }
-        }
-        @keyframes heroFadeUp {
-          0% {
-            opacity: 0;
-            transform: translateY(28px);
-          }
-          100% {
-            opacity: 1;
-            transform: translateY(0);
-          }
-        }
-        @keyframes heroFadeIn {
-          0% {
-            opacity: 0;
-          }
-          100% {
-            opacity: 1;
-          }
-        }
-        .hero-bg-animate {
-          animation: heroKenBurns 24s cubic-bezier(0.25, 0.1, 0.25, 1) forwards;
-        }
-        .hero-anim {
-          opacity: 0;
-          transform: translateY(28px);
-        }
-        .hero-anim.is-visible {
-          animation: heroFadeUp 1.1s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-        }
-        .hero-anim-overlay {
-          opacity: 0;
-        }
-        .hero-anim-overlay.is-visible {
-          animation: heroFadeIn 1.4s cubic-bezier(0.4, 0, 0.2, 1) forwards;
-        }
-        .delay-0 {
-          animation-delay: 0.1s !important;
-        }
-        .delay-1 {
-          animation-delay: 0.32s !important;
-        }
-        .delay-2 {
-          animation-delay: 0.54s !important;
-        }
-        .hero-search-btn {
-          transition: transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.25s ease,
-            background-color 0.25s ease;
-        }
-        .hero-search-btn:hover {
-          box-shadow: 0 10px 24px -8px rgba(0, 0, 0, 0.4);
-        }
-        @media (prefers-reduced-motion: reduce) {
-          .hero-bg-animate,
-          .hero-anim,
-          .hero-anim-overlay {
-            animation: none !important;
-            opacity: 1 !important;
-            transform: none !important;
-          }
-        }
-      `}</style>
+    <section aria-labelledby="hero-title" className="px-2 pb-2 pt-1 sm:px-3 md:px-4">
+      <div className="relative isolate flex min-h-[calc(100svh-84px)] flex-col justify-end overflow-hidden rounded-[1.5rem] border border-ink/10 bg-ink shadow-lift md:h-[calc(100svh-104px)] md:min-h-[660px] md:max-h-[920px] md:rounded-[2.25rem]">
+        {/* Background video */}
+        <div className="absolute inset-0 -z-20 overflow-hidden bg-[radial-gradient(circle_at_70%_30%,#074c73,#0b6623_48%,#0d120e_90%)]">
+          <video
+            src={HERO_VIDEO}
+            poster={HERO_POSTER}
+            autoPlay
+            muted
+            loop
+            playsInline
+            preload="metadata"
+            aria-hidden="true"
+            tabIndex={-1}
+            className="pointer-events-none absolute inset-0 h-full w-full object-cover motion-reduce:hidden"
+          />
+        </div>
 
-      {/* DESKTOP HERO SECTION */}
-      <section
-        ref={desktopRef}
-        className="hidden md:flex relative h-[870px] min-h-[600px] items-center justify-center text-center px-container-padding-mobile overflow-hidden"
-      >
-        <div className="absolute inset-0 z-0">
+        {/* Multi-layered editorial gradient overlays (black base + sunset & ocean atmospheric washes) */}
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 -z-10 bg-gradient-to-t from-ink via-ink/45 to-ink/25"
+        />
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 -z-10 hidden bg-gradient-to-r from-ink/75 via-brown-deep/20 to-ocean-deep/20 md:block"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 bottom-0 -z-10 h-1/2 bg-gradient-to-t from-ink/90 via-transparent to-transparent"
+        />
+
+        {/* Floating luminous orbs */}
+        {ORBS.map((orb, i) => (
           <div
-            className="hero-bg-animate w-full h-full bg-cover bg-center scale-105"
+            key={i}
+            aria-hidden="true"
+            className="pointer-events-none absolute -z-10 rounded-full"
             style={{
-              backgroundImage: `url('https://lh3.googleusercontent.com/aida-public/AB6AXuDLtE3ONwfECr133C8IjCM9KDiMB2ONFy8EwdGyYljuto88ksLI9RHaPhoa5qF2vVHMYDt3w9GiEnpSsKZyIOqwYlMIYwUx3lfy2tvKq6NUpdyhnxAu6rtkFJT-ReKtQ6yUkPXIXXIpp_-uPIR5RQA-pSEr5TvpbtnJqCKMjiz8kOyYZGsR_bG14Et3SYyj9TL1TooheO5THOjF6prEcp0jx_TSPPHGz6Zwe_N3Hdqx7bStFO2gIUDEN7VikhXBOKlzqCBW58IyMlp3')`,
+              width: orb.size,
+              height: orb.size,
+              left: `${orb.x}%`,
+              top: `${orb.y}%`,
+              opacity: orb.opacity,
+              background: `radial-gradient(circle, ${orb.color}, transparent 70%)`,
+              animation: `float ${8 + orb.delay}s ease-in-out infinite`,
+              animationDelay: `${orb.delay}s`,
+              transform: 'translate(-50%, -50%)',
+              filter: 'blur(44px)',
             }}
           />
-          <div className={`hero-anim-overlay absolute inset-0 hero-gradient ${desktopVisible ? 'is-visible' : ''}`} />
+        ))}
+
+        {/* Top meta row */}
+        <div
+          className="absolute inset-x-0 top-0 flex items-center justify-between px-5 pt-5 text-[12px] text-white/85 md:px-12 md:pt-8 lg:px-16"
+          style={{ opacity: 0, animation: 'hero-rise 0.9s cubic-bezier(0.16, 1, 0.3, 1) 700ms forwards' }}
+        >
+          <span className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-ink/45 px-3.5 py-1.5 backdrop-blur-md">
+            <span className="relative flex h-2 w-2" aria-hidden="true">
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-sunset-glow opacity-80" />
+              <span className="relative inline-flex h-2 w-2 rounded-full bg-gold" />
+            </span>
+            <span className="ghana-gradient-text font-semibold">Akwaaba</span>
+            <span className="text-white/50">&mdash;</span>
+            <span className="text-white/80">welcome to Ghana</span>
+          </span>
+          <div className="hidden items-center gap-2.5 sm:flex">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-ocean-sky/30 bg-ocean-deep/45 px-3 py-1.5 text-[11px] font-medium text-ocean-tint backdrop-blur-md">
+              <span className="material-symbols-outlined text-[14px] text-ocean-sky" aria-hidden="true">waves</span>
+              Gulf of Guinea Coast
+            </span>
+            <span className="tabular rounded-full border border-white/15 bg-ink/45 px-3 py-1.5 tracking-wide text-white/80 backdrop-blur-md">
+              5&deg;33&prime;N &nbsp;0&deg;12&prime;W &nbsp;&middot;&nbsp; Accra
+            </span>
+          </div>
         </div>
 
-        <div className="relative z-10 max-w-4xl w-full">
+        {/* Badge strip — color-coded trust indicators */}
+        <div
+          className="absolute right-5 top-20 hidden flex-col gap-2.5 md:flex md:right-12 lg:right-16"
+          style={{ opacity: 0, animation: 'hero-rise 0.9s cubic-bezier(0.16, 1, 0.3, 1) 1000ms forwards' }}
+        >
+          {[
+            { icon: 'verified', text: 'GTA Verified', tone: 'border-primary-fixed/30 bg-ink/50 text-white', iconTone: 'text-primary-fixed' },
+            { icon: 'offline_bolt', text: 'Works Offline', tone: 'border-ocean-sky/30 bg-ink/50 text-white', iconTone: 'text-ocean-sky' },
+            { icon: 'payments', text: 'MoMo & Cards', tone: 'border-sunset-glow/30 bg-ink/50 text-white', iconTone: 'text-sunset-glow' },
+          ].map((badge) => (
+            <span
+              key={badge.icon}
+              className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-[11.5px] font-medium backdrop-blur-md transition-transform duration-300 hover:-translate-x-1 ${badge.tone}`}
+            >
+              <span className={`material-symbols-outlined text-[15px] ${badge.iconTone}`} aria-hidden="true" style={{ fontVariationSettings: "'FILL' 1" }}>
+                {badge.icon}
+              </span>
+              {badge.text}
+            </span>
+          ))}
+        </div>
+
+        <div className="px-5 pb-7 pt-20 sm:pt-24 md:px-12 md:pb-12 md:pt-28 lg:px-16 lg:pb-14">
           <h1
-            className={`hero-anim delay-0 font-display-lg text-display-lg text-white mb-6 drop-shadow-lg leading-tight ${desktopVisible ? 'is-visible' : ''}`}
+            id="hero-title"
+            className="max-w-4xl font-display text-[36px] font-medium leading-[0.98] tracking-tight text-white drop-shadow-[0_4px_24px_rgba(13,18,14,0.45)] xs:text-[50px] sm:text-[62px] md:text-[74px] lg:text-[58px]"
           >
-            Your Master Guide to Explore Ghana
+            {HEADLINE.map((line, i) => (
+              <span
+                key={line}
+                style={{
+                  display: 'block',
+                  overflow: 'hidden',
+                  paddingBottom: '0.08em',
+                  marginBottom: '-0.08em',
+                }}
+              >
+                <span
+                  style={{
+                    display: 'block',
+                    transform: 'translate3d(0, 105%, 0)',
+                    animation: `hero-line-in 1.15s cubic-bezier(0.16, 1, 0.3, 1) ${200 + i * 110}ms forwards`,
+                  }}
+                  className={i === HEADLINE.length - 1 ? 'sunset-text italic' : undefined}
+                >
+                  {line}
+                </span>
+              </span>
+            ))}
           </h1>
+
           <p
-            className={`hero-anim delay-1 text-white/90 font-body-lg text-xl mb-12 max-w-2xl mx-auto leading-relaxed ${desktopVisible ? 'is-visible' : ''}`}
+            className="mt-5 max-w-xl text-[15px] leading-relaxed text-white/85 md:mt-6 md:text-[18px]"
+            style={{ opacity: 0, animation: 'hero-rise 0.9s cubic-bezier(0.16, 1, 0.3, 1) 550ms forwards' }}
           >
-            Discover the gold coast&apos;s hidden gems, from the vibrant streets of Accra to the ancient shadows of the Ashanti kingdom.
+            From the rainforest canopy at Kakum to sunlit Atlantic forts and golden savannah trails &mdash; every site
+            verified by the Ghana Tourism Authority, bookable with MoMo, and readable offline.
           </p>
 
-          {/* Centered Desktop Search Bar */}
+          {/* Search pill */}
           <form
+            role="search"
             onSubmit={handleSearch}
-            className={`hero-anim delay-2 glass-effect p-2 rounded-full input-focus border-outline-variant flex items-center shadow-xl max-w-3xl mx-auto border border-white/20 ${desktopVisible ? 'is-visible' : ''}`}
+            className="mt-7 flex max-w-3xl flex-col rounded-2xl border border-white/25 bg-surface-container-lowest/95 p-1.5 shadow-lift backdrop-blur-md md:mt-8 md:flex-row md:items-center md:rounded-full"
+            style={{ opacity: 0, animation: 'hero-rise 0.9s cubic-bezier(0.16, 1, 0.3, 1) 700ms forwards' }}
           >
-            <div className="flex-1 flex items-center px-6 gap-3 border-r border-outline-variant">
-              <span className="material-symbols-outlined text-primary">location_on</span>
-              <input
-                type="text"
-                value={region}
-                onChange={(e) => setRegion(e.target.value)}
-                placeholder="Which region?"
-                className="w-full bg-transparent border-none focus:ring-0 focus:outline-none text-on-surface font-body-md placeholder:text-outline"
-              />
-            </div>
+            <label className="group relative flex flex-1 cursor-pointer items-center gap-3 rounded-xl px-4 py-2.5 transition-colors focus-within:bg-ocean-tint/40 hover:bg-surface-container-low md:rounded-full md:pl-6">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-ocean-tint text-ocean">
+                <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
+                  location_on
+                </span>
+              </span>
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-brown">Where</span>
+                <select
+                  value={region}
+                  onChange={(e) => setRegion(e.target.value)}
+                  className="-ml-0.5 w-full cursor-pointer appearance-none truncate border-none bg-transparent p-0 pr-6 text-[15px] font-medium text-ink focus:outline-none focus:ring-0"
+                >
+                  <option value="">Anywhere in Ghana</option>
+                  {REGIONS.map((r) => (
+                    <option key={r} value={r}>
+                      {r} Region
+                    </option>
+                  ))}
+                </select>
+              </span>
+              <span
+                className="material-symbols-outlined pointer-events-none absolute right-4 text-[20px] text-outline"
+                aria-hidden="true"
+              >
+                expand_more
+              </span>
+            </label>
 
-            <div className="flex-1 flex items-center px-6 gap-3">
-              <span className="material-symbols-outlined text-primary">explore</span>
-              <input
-                type="text"
-                value={activity}
-                onChange={(e) => setActivity(e.target.value)}
-                placeholder="Activity or Landmark"
-                className="w-full bg-transparent border-none focus:ring-0 focus:outline-none text-on-surface font-body-md placeholder:text-outline"
-              />
-            </div>
+            <span className="mx-4 h-px bg-outline-variant/70 md:mx-0 md:h-9 md:w-px" aria-hidden="true" />
 
-            <button
+            <label className="flex flex-1 cursor-text items-center gap-3 rounded-xl px-4 py-2.5 transition-colors focus-within:bg-sunset-tint/40 hover:bg-surface-container-low md:rounded-full md:pl-5">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-sunset-tint text-sunset">
+                <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
+                  explore
+                </span>
+              </span>
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-brown">What</span>
+                <input
+                  type="text"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Waterfalls, castles, beaches"
+                  className="w-full border-none bg-transparent p-0 text-[15px] font-medium text-ink placeholder:font-normal placeholder:text-outline focus:outline-none focus:ring-0"
+                />
+              </span>
+            </label>
+
+            <CreepyButton
               type="submit"
-              className="hero-search-btn bg-primary text-on-primary px-8 py-3 rounded-full font-label-lg flex items-center gap-2 hover:bg-primary-container transition-all active:scale-95 shrink-0"
+              disabled={isPending}
+              heightClassName="h-12 md:h-14"
+              className="mt-1.5 shrink-0 rounded-xl md:ml-1 md:mt-0 md:rounded-full"
+              coverClassName="border-transparent bg-primary px-6 text-[15px] font-semibold text-white shadow-soft group-hover:bg-primary-container md:px-7"
             >
-              <span className="material-symbols-outlined">search</span>
-              <span className="hidden md:inline">Search</span>
-            </button>
+              <span
+                className={`material-symbols-outlined text-[20px] text-gold ${isPending ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              >
+                {isPending ? 'progress_activity' : 'search'}
+              </span>
+              <span aria-live="polite">{isPending ? 'Searching…' : 'Explore'}</span>
+            </CreepyButton>
           </form>
-        </div>
-      </section>
 
-      {/* MOBILE HERO SECTION */}
-      <section ref={mobileRef} className="md:hidden relative h-[751px] w-full overflow-hidden">
-        <div
-          className="hero-bg-animate absolute inset-0 bg-cover bg-center"
-          style={{
-            backgroundImage: `url('https://lh3.googleusercontent.com/aida-public/AB6AXuDX8PQSlVDrJsScenJ-9MYmeFqr4uLLcI6aBk9Os2Dtkn2-G0ljLfdfVYd7SYSjZV6SeiGlf-nt-Fx2lSyns__CWJLfP9pgG4c_NhUcONTsU9MXWAZNcqaV921pDZvpOKaYl1sj752cMDw-Ht3MUmz-YJRQV_lUWODf4M_RthHAFU9FHfPAk2q2ZOY6-BSgLBBlErcm-Q2gxwGGm5o2rWvro0QNUkMKOVQEf7qvV6CgdAY10uXjSvjgvliOsmKxWrDxiANyyxdfYzOE')`,
-          }}
-        >
-          <div className={`hero-anim-overlay absolute inset-0 hero-gradient ${mobileVisible ? 'is-visible' : ''}`} />
-        </div>
-
-        <div className="absolute bottom-0 left-0 w-full p-container-padding-mobile flex flex-col gap-6">
-          <div className="space-y-2">
-            <h2
-              className={`hero-anim delay-0 text-white font-display-lg-mobile text-display-lg-mobile leading-tight ${mobileVisible ? 'is-visible' : ''}`}
-            >
-              Experience <span className="text-secondary-fixed">Ghana</span> <br />
-              Beyond Borders
-            </h2>
-            <p className={`hero-anim delay-1 text-white/90 font-body-md max-w-[85%] ${mobileVisible ? 'is-visible' : ''}`}>
-              From the lush Volta highlands to the vibrant pulses of Accra, find your heritage.
-            </p>
+          {/* Quick suggestions */}
+          <div
+            className="mt-4 flex flex-wrap items-center gap-2 text-[13px] text-white/80 md:mt-5"
+            style={{ opacity: 0, animation: 'hero-rise 0.9s cubic-bezier(0.16, 1, 0.3, 1) 850ms forwards' }}
+          >
+            <span className="mr-1 text-white/60">Trending:</span>
+            {SUGGESTIONS.map((s, i) => (
+              <button
+                key={s}
+                type="button"
+                onClick={() => go(s, '')}
+                className={`press rounded-full border border-white/20 bg-ink/45 px-3.5 py-1 text-white/95 backdrop-blur-md transition-all duration-300 hover:border-gold/70 hover:bg-gold hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold ${
+                  i > 2 ? 'hidden sm:inline-flex' : ''
+                }`}
+              >
+                {s}
+              </button>
+            ))}
           </div>
 
-          {/* Search Input */}
-          <form onSubmit={handleSearch} className={`hero-anim delay-2 relative w-full ${mobileVisible ? 'is-visible' : ''}`}>
-            <div className="bg-surface-container-lowest input-focus border-outline-variant rounded-xl p-2 shadow-xl flex items-center gap-3 border border-outline-variant/20">
-              <span className="material-symbols-outlined text-primary ml-2" data-icon="location_on">location_on</span>
-              <input
-                type="text"
-                value={region}
-                onChange={(e) => setRegion(e.target.value)}
-                placeholder="Which region?"
-                className="bg-transparent border-none focus:ring-0 focus:outline-none w-full font-label-lg text-on-surface placeholder:text-on-surface-variant/60"
-              />
-              <button
-                type="submit"
-                className="hero-search-btn bg-primary text-on-primary p-3 rounded-lg flex items-center justify-center shadow-md active:scale-95 transition-all shrink-0"
-                aria-label="Search"
-              >
-                <span className="material-symbols-outlined" data-icon="explore">explore</span>
-              </button>
+          {/* Stats strip at bottom */}
+          <div
+            className="mt-6 hidden items-center justify-between border-t border-white/15 pt-5 md:flex"
+            style={{ opacity: 0, animation: 'hero-rise 0.9s cubic-bezier(0.16, 1, 0.3, 1) 950ms forwards' }}
+          >
+            <div className="flex items-center gap-7">
+              {[
+                { value: '312+', label: 'Verified sites', tone: 'text-primary-fixed' },
+                { value: '16', label: 'Regions', tone: 'text-ocean-sky' },
+                { value: '4.8★', label: 'Average rating', tone: 'text-gold' },
+                { value: 'MoMo', label: 'Instant booking', tone: 'text-sunset-glow' },
+              ].map((stat, i) => (
+                <div key={i} className={`text-[13px] ${i > 0 ? 'border-l border-white/15 pl-7' : ''}`}>
+                  <span className={`tabular block font-display text-[17px] font-semibold ${stat.tone}`}>{stat.value}</span>
+                  <span className="text-white/65">{stat.label}</span>
+                </div>
+              ))}
             </div>
-          </form>
+            <a
+              href="#regions-title"
+              className="group inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-3.5 py-1.5 text-[12px] text-white/80 backdrop-blur-sm transition-colors hover:border-gold/50 hover:text-white"
+            >
+              Scroll to discover
+              <span className="material-symbols-outlined text-[16px] text-gold transition-transform duration-300 group-hover:translate-y-0.5" aria-hidden="true">
+                south
+              </span>
+            </a>
+          </div>
         </div>
-      </section>
-    </>
+      </div>
+    </section>
   );
 }

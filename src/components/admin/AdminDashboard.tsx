@@ -1,75 +1,85 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import Link from 'next/link';
+import { useEffect, useMemo, useState } from 'react';
+import { getAccessToken } from '@/lib/auth/session';
+import { getApiErrorMessage } from '@/lib/api/client';
+import { adminApi, type AuditLog } from '@/lib/api/admin';
+import { PageHeading, PortalShell } from '@/components/portal/PortalShell';
+import { CountUp } from '@/components/ui/CountUp';
+import { Reveal } from '@/components/ui/Reveal';
+import { AnalyticsTrendChart, type AnalyticsTrendPoint } from './charts/AnalyticsTrendChart';
+import { AnalyticsBarList } from './charts/AnalyticsBarList';
+import {
+  AnalyticsDelta,
+  AnalyticsIcon as Icon,
+  AnalyticsPanel,
+  AnalyticsPill,
+  AnalyticsSegmented,
+  AnalyticsToastViewport,
+  analyticsButton,
+  analyticsInputClass,
+  useAnalyticsToasts,
+} from './shared/AnalyticsUi';
+import { ANALYTICS_REGIONS, type AnalyticsRegion } from './shared/AnalyticsRegions';
 
-interface Region {
-  name: string;
-  visitors: string;
-  growth: number;
-  revenue: string;
-  trend: 'up' | 'flat';
+/* ------------------------------------------------------------------ */
+/*  Demo data — calendar year 2024 vs 2023                             */
+/* ------------------------------------------------------------------ */
+
+type Region = AnalyticsRegion;
+const regions = ANALYTICS_REGIONS;
+
+const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const arrivals2024 = [86.2, 91.4, 99.8, 112.6, 94.1, 81.3, 118.7, 127.9, 103.2, 108.4, 101.5, 123.4];
+const arrivals2023 = [77.1, 80.3, 88.2, 99.4, 85.0, 74.2, 105.1, 113.8, 92.6, 96.0, 90.7, 109.5];
+const receipts2024 = [290, 307, 336, 379, 317, 273, 399, 430, 347, 365, 341, 416];
+const receipts2023 = [268, 284, 311, 350, 293, 252, 369, 397, 321, 337, 315, 385];
+
+type TrendMetric = 'arrivals' | 'receipts';
+type RegionMetric = 'visitors' | 'revenue';
+
+const originMarkets = [
+  { name: 'Nigeria', share: 21.4 },
+  { name: 'United States', share: 16.8 },
+  { name: 'United Kingdom', share: 11.2 },
+  { name: 'Côte d’Ivoire', share: 7.9 },
+  { name: 'Germany', share: 5.6 },
+  { name: 'China', share: 4.8 },
+  { name: 'Netherlands', share: 3.7 },
+];
+
+const activity = [
+  { time: '09:42', icon: 'verified_user', text: 'Kakum Canopy Tours Ltd. verified', who: 'Efua Asante', tone: 'success' as const },
+  { time: '09:15', icon: 'flag', text: 'Review of Nzulezo Stilt Village flagged as spam', who: 'Auto-moderation', tone: 'warning' as const },
+  { time: '08:50', icon: 'description', text: 'Q3 Central Region summary published', who: 'Reports service', tone: 'neutral' as const },
+  { time: '08:12', icon: 'upload_file', text: 'Ada Foah Riverside Lodge submitted licence documents', who: 'Operator', tone: 'neutral' as const },
+  { time: 'Yesterday', icon: 'tune', text: 'Western Region levy updated to 11.5%', who: 'Ama Owusu', tone: 'neutral' as const },
+  { time: 'Yesterday', icon: 'gavel', text: 'Photo removed from Larabanga Mosque listing', who: 'Kojo Boateng', tone: 'danger' as const },
+];
+
+/* ------------------------------------------------------------------ */
+/*  Helpers                                                            */
+/* ------------------------------------------------------------------ */
+
+function formatVisitors(thousands: number) {
+  return Math.round(thousands * 1000).toLocaleString('en-US');
 }
 
-const regions: Region[] = [
-  { name: 'Ashanti Region', visitors: '245,000', growth: 18.5, revenue: 'GHS 850M', trend: 'up' },
-  { name: 'Central Region', visitors: '182,500', growth: 15.2, revenue: 'GHS 620M', trend: 'up' },
-  { name: 'Greater Accra', visitors: '530,200', growth: 12.1, revenue: 'GHS 1.8B', trend: 'up' },
-  { name: 'Volta Region', visitors: '98,400', growth: 9.8, revenue: 'GHS 310M', trend: 'up' },
-  { name: 'Western Region', visitors: '115,000', growth: 4.3, revenue: 'GHS 445M', trend: 'flat' },
-];
-
-const seasonalBars = [
-  { month: 'Jan', height: 40, color: 'bg-primary/40' },
-  { month: 'Feb', height: 55, color: 'bg-primary/60' },
-  { month: 'Mar', height: 75, color: 'bg-primary/80' },
-  { month: 'Apr', height: 90, color: 'bg-primary' },
-  { month: 'May', height: 45, color: 'bg-primary/50' },
-  { month: 'Jun', height: 30, color: 'bg-primary/30' },
-  { month: 'Jul', height: 65, color: 'bg-secondary-container' },
-  { month: 'Aug', height: 50, color: 'bg-secondary-container/80' },
-  { month: 'Sep', height: 85, color: 'bg-secondary-container/60' },
-  { month: 'Oct', height: 95, color: 'bg-primary' },
-  { month: 'Nov', height: 100, color: 'bg-primary/90' },
-  { month: 'Dec', height: 80, color: 'bg-primary/70' },
-];
-
-const navigation = [
-  { label: 'National Analytics', icon: 'analytics', href: '/admin' },
-  { label: 'Operator Verification', icon: 'fact_check', href: '/admin/operator-verification' },
-  { label: 'Content Moderation', icon: 'rule', href: '/admin/content-moderation' },
-  { label: 'Tourism Reports', icon: 'description', href: '/admin/revenue-tracking' },
-  { label: 'Portal Settings', icon: 'settings', href: '/admin/settings' },
-];
-
-function Icon({
-  name,
-  className = '',
-  filled = false,
-}: {
-  name: string;
-  className?: string;
-  filled?: boolean;
-}) {
-  return (
-    <span
-      aria-hidden="true"
-      className={`material-symbols-outlined ${className}`}
-      style={filled ? { fontVariationSettings: "'FILL' 1" } : undefined}
-    >
-      {name}
-    </span>
-  );
+function formatCedisMillions(millions: number) {
+  return millions >= 1000 ? `₵${(millions / 1000).toFixed(2)}B` : `₵${Math.round(millions)}M`;
 }
 
 function downloadCsv(data: Region[]) {
   const rows = [
-    ['Region Name', 'Visitor Count', 'Growth Rate', 'Revenue Contribution', 'Trend'],
+    ['Region', 'Tourism hub', 'Visitor arrivals', 'Growth vs 2023', 'Receipts (GHS)', 'Trend'],
     ...data.map((region) => [
       region.name,
-      region.visitors,
-      `+${region.growth}%`,
-      region.revenue,
-      region.trend === 'up' ? 'Rising' : 'Stable',
+      region.hub,
+      formatVisitors(region.visitors),
+      `${region.growth > 0 ? '+' : ''}${region.growth}%`,
+      `${region.revenue}M`,
+      region.growth > 5 ? 'Rising' : region.growth >= 0 ? 'Stable' : 'Declining',
     ]),
   ];
   const csv = rows.map((row) => row.map((cell) => `"${cell.replaceAll('"', '""')}"`).join(',')).join('\r\n');
@@ -81,721 +91,640 @@ function downloadCsv(data: Region[]) {
   URL.revokeObjectURL(url);
 }
 
+/* ------------------------------------------------------------------ */
+/*  Page                                                               */
+/* ------------------------------------------------------------------ */
+
 export function AdminDashboard() {
-  const [activeNavigation, setActiveNavigation] = useState('National Analytics');
   const [search, setSearch] = useState('');
   const [selectedRegion, setSelectedRegion] = useState('All regions');
   const [isFilterOpen, setIsFilterOpen] = useState(false);
-  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [supportDispatched, setSupportDispatched] = useState(false);
   const [incidentExpanded, setIncidentExpanded] = useState(false);
   const [selectedQuickAction, setSelectedQuickAction] = useState('');
   const [isRegionalReportOpen, setIsRegionalReportOpen] = useState(false);
+  const [trendMetric, setTrendMetric] = useState<TrendMetric>('arrivals');
+  const [regionMetric, setRegionMetric] = useState<RegionMetric>('visitors');
+  const { toasts, push, dismiss } = useAnalyticsToasts();
+  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
+  const [providerCount, setProviderCount] = useState<number | null>(null);
+  const [dashboardError, setDashboardError] = useState('');
+  const [dashboardLoading, setDashboardLoading] = useState(true);
+
+  useEffect(() => {
+    const token = getAccessToken();
+    if (!token) {
+      setDashboardError('Sign in with an administrator account to load live admin data.');
+      setDashboardLoading(false);
+      return;
+    }
+    let active = true;
+    Promise.all([
+      adminApi.providerReviewQueue(token, { page: 1, per_page: 1 }),
+      adminApi.auditLogs(token, { page: 1, per_page: 6 }),
+    ]).then(([providers, logs]) => {
+      if (!active) return;
+      setProviderCount(providers.pagination.total);
+      setAuditLogs(logs.items);
+      setDashboardError('');
+    }).catch((error) => {
+      if (active) setDashboardError(getApiErrorMessage(error, 'Unable to load live administrator activity.'));
+    }).finally(() => {
+      if (active) setDashboardLoading(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const filteredRegions = useMemo(() => {
     const query = search.trim().toLowerCase();
     return regions.filter((region) => {
-      const matchesSearch = !query || region.name.toLowerCase().includes(query);
+      const matchesSearch =
+        !query || region.name.toLowerCase().includes(query) || region.hub.toLowerCase().includes(query);
       const matchesRegion = selectedRegion === 'All regions' || region.name === selectedRegion;
       return matchesSearch && matchesRegion;
     });
   }, [search, selectedRegion]);
 
+  const rankedRegions = useMemo(
+    () => [...filteredRegions].sort((a, b) => b[regionMetric] - a[regionMetric]),
+    [filteredRegions, regionMetric],
+  );
+  const visibleRegions = isRegionalReportOpen ? rankedRegions : rankedRegions.slice(0, 8);
+  const fastestGrowing = [...regions].sort((a, b) => b.growth - a.growth)[0];
+
+  const trendData: AnalyticsTrendPoint[] = months.map((label, i) =>
+    trendMetric === 'arrivals'
+      ? { label, value: arrivals2024[i] * 1000, previous: arrivals2023[i] * 1000 }
+      : { label, value: receipts2024[i], previous: receipts2023[i] },
+  );
+
+  function exportRegions() {
+    downloadCsv(filteredRegions);
+    push(`Exported ${filteredRegions.length} region${filteredRegions.length === 1 ? '' : 's'} to CSV.`);
+  }
+
+  const pending = [
+    {
+      label: 'Operator verifications',
+      detail: 'Oldest waiting 3 days · Ada Foah Riverside Lodge',
+      count: 14,
+      href: '/admin/operator-verification',
+      icon: 'verified_user',
+      urgent: true,
+    },
+    {
+      label: 'Flagged content',
+      detail: '6 reviews, 4 photos, 13 listings',
+      count: 23,
+      href: '/admin/content-moderation',
+      icon: 'gavel',
+      urgent: false,
+    },
+    {
+      label: 'Reports in progress',
+      detail: 'Annual Accra hotels audit',
+      count: 1,
+      href: '/admin/revenue-tracking',
+      icon: 'description',
+      urgent: false,
+    },
+  ];
+
   return (
-    <div id="analytics" className="min-h-screen bg-background text-on-surface">
-      <aside className="fixed left-0 top-0 z-50 hidden h-screen w-64 flex-col border-r border-outline-variant bg-surface-container-lowest py-2 shadow-sm lg:flex">
-        <div className="px-6 py-8">
-          <div className="mb-2 flex items-center gap-2">
-            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary">
-              <Icon name="castle" className="text-white" filled />
-            </div>
-            <h2 className="font-headline-md text-headline-md text-primary">GTA Admin</h2>
-          </div>
-          <p className="text-label-sm text-on-surface-variant opacity-70">Management Portal</p>
-        </div>
-
-        <nav aria-label="Admin navigation" className="flex-1 space-y-1 px-2">
-          {navigation.map((item) => {
-            const isActive = activeNavigation === item.label;
-            return (
-              <a
-                key={item.label}
-                href={item.href}
-                aria-current={isActive ? 'page' : undefined}
-                onClick={() => setActiveNavigation(item.label)}
-                className={`flex items-center gap-3 border-r-4 px-4 py-3 transition-all duration-150 ${
-                  isActive
-                    ? 'border-primary bg-primary-container/10 font-bold text-primary'
-                    : 'border-transparent text-on-surface-variant transition-colors duration-200 hover:bg-surface-container-high hover:text-primary'
-                }`}
-              >
-                <Icon
-                  name={item.icon}
-                  className={isActive ? 'animate-pulse' : ''}
-                />
-                <span className="font-label-lg text-label-lg">{item.label}</span>
-              </a>
-            );
-          })}
-        </nav>
-
-        <div className="mb-6 mt-auto px-4">
-          <button
-            type="button"
-            onClick={() => downloadCsv(filteredRegions)}
-            className="w-full rounded-lg bg-primary px-4 py-3 text-label-lg font-label-lg text-white shadow-lg transition-all hover:opacity-90 active:scale-95"
-          >
-            Generate Report
-          </button>
-        </div>
-      </aside>
-
-      <header className="fixed left-0 right-0 top-0 z-[60] flex items-center justify-between border-b border-outline-variant/30 bg-surface px-4 py-4 shadow-sm lg:hidden">
-        <div className="flex items-center gap-4">
-          <button
-            type="button"
-            aria-label={isMobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
-            aria-expanded={isMobileMenuOpen}
-            aria-controls="admin-mobile-menu"
-            onClick={() => setIsMobileMenuOpen((open) => !open)}
-            className="text-on-surface-variant transition-colors hover:text-primary active:scale-95"
-          >
-            <Icon name={isMobileMenuOpen ? 'close' : 'menu'} />
-          </button>
-          <span className="font-headline-md text-headline-md font-bold text-primary">GhanaXplore</span>
-        </div>
-        <button
-          type="button"
-          aria-label="Notifications"
-          className="relative text-on-surface-variant transition-colors hover:text-primary active:scale-95"
-        >
-          <Icon name="notifications" />
-          <span className="absolute right-0 top-0 h-2 w-2 rounded-full bg-error" />
-        </button>
-      </header>
-
-      {isMobileMenuOpen && (
-        <div
-          className="fixed inset-0 z-[70] bg-on-surface/40 lg:hidden"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setIsMobileMenuOpen(false);
-          }}
-        >
-          <nav
-            id="admin-mobile-menu"
-            aria-label="Admin navigation"
-            className="flex h-full w-[min(20rem,85vw)] flex-col bg-surface-container-lowest p-5 shadow-xl"
-          >
-            <div className="mb-6 flex items-center gap-3 border-b border-outline-variant/50 pb-5">
-              <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary text-white">
-                <Icon name="castle" filled />
-              </span>
-              <div>
-                <p className="font-headline-md text-lg font-bold text-primary">GTA Admin</p>
-                <p className="text-xs text-on-surface-variant">Management Portal</p>
-              </div>
-            </div>
-            <div className="space-y-1">
-              {navigation.map((item) => {
-                const isActive = activeNavigation === item.label;
-                return (
-                  <a
-                    key={item.label}
-                    href={item.href}
-                    aria-current={isActive ? 'page' : undefined}
-                    onClick={() => {
-                      setActiveNavigation(item.label);
-                      setIsMobileMenuOpen(false);
-                    }}
-                    className={`flex items-center gap-3 rounded-lg px-4 py-3 text-sm transition-colors ${
-                      isActive
-                        ? 'bg-primary-container/10 font-semibold text-primary'
-                        : 'text-on-surface-variant hover:bg-surface-container-high'
-                    }`}
-                  >
-                    <Icon name={item.icon} />
-                    {item.label}
-                  </a>
-                );
-              })}
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                downloadCsv(filteredRegions);
-                setIsMobileMenuOpen(false);
-              }}
-              className="mt-auto rounded-lg bg-primary px-4 py-3 text-sm font-semibold text-white shadow-md"
-            >
-              Generate Report
+    <PortalShell portal="admin" breadcrumbs={[{ label: 'National Analytics' }]}>
+      <PageHeading
+        eyebrow="Ghana Tourism Authority"
+        title={
+          <>
+            Tourism across Ghana, <span className="italic text-primary">2024</span>
+          </>
+        }
+        description="Arrivals, receipts and operator activity across all sixteen regions. Figures are provisional and refresh daily at 06:00 GMT."
+        actions={
+          <>
+            <button type="button" onClick={exportRegions} className={analyticsButton.secondary}>
+              <Icon name="download" className="text-[18px]" />
+              Export CSV
             </button>
-          </nav>
-        </div>
-      )}
+            <Link href="/admin/revenue-tracking" className={analyticsButton.primary}>
+              <Icon name="description" className="text-[18px]" />
+              Generate report
+            </Link>
+          </>
+        }
+      />
 
-      <main className="mx-auto w-full max-w-md px-4 pb-32 pt-24 sm:max-w-xl sm:px-6 lg:hidden">
-        <section className="mb-8">
-          <p className="mb-1 text-label-lg uppercase tracking-wider text-on-surface-variant">
-            GTA Command Center
-          </p>
-          <h1 className="font-headline-lg text-headline-lg leading-tight text-on-surface">
-            National Oversight
-          </h1>
-          <div className="mt-2 flex items-center gap-2 text-primary">
-            <Icon name="calendar_today" className="text-[18px]" />
-            <span className="text-label-lg">August 2024 (Real-time)</span>
-          </div>
-        </section>
-
-        <section aria-label="Tourism overview" className="mb-10 grid grid-cols-2 gap-4">
-          <article className="admin-glass-card flex min-h-[168px] flex-col justify-between rounded-xl p-4 shadow-[0px_4px_20px_rgba(0,0,0,0.05)] sm:p-5">
-            <div>
-              <Icon name="groups" className="mb-2 text-primary" />
-              <p className="text-label-sm text-on-surface-variant">Monthly Visitors</p>
-              <p className="font-headline-md text-headline-md text-on-surface">142.8k</p>
-            </div>
-            <p className="mt-4 flex items-center gap-1 text-label-sm font-bold text-primary-container">
-              <Icon name="trending_up" className="text-[14px]" />
-              12%
-            </p>
-          </article>
-          <article className="admin-glass-card flex min-h-[168px] flex-col justify-between rounded-xl p-4 shadow-[0px_4px_20px_rgba(0,0,0,0.05)] sm:p-5">
-            <div>
-              <Icon name="payments" className="mb-2 text-secondary" />
-              <p className="text-label-sm text-on-surface-variant">Revenue (GHS)</p>
-              <p className="font-headline-md text-headline-md text-on-surface">3.2M</p>
-            </div>
-            <p className="mt-4 flex items-center gap-1 text-label-sm font-bold text-primary-container">
-              <Icon name="trending_up" className="text-[14px]" />
-              8.4%
-            </p>
-          </article>
-          <button
-            type="button"
-            onClick={() => setSelectedQuickAction('Visitor stay details')}
-            className="admin-glass-card col-span-2 flex items-center justify-between rounded-xl p-4 text-left shadow-[0px_4px_20px_rgba(0,0,0,0.05)] transition hover:border-primary/30 active:scale-[0.99] sm:p-5"
-          >
-            <span className="flex items-center gap-4">
-              <span className="flex h-12 w-12 items-center justify-center rounded-full bg-tertiary-fixed text-on-tertiary-fixed-variant">
-                <Icon name="nest_clock_farsight_analog" />
-              </span>
-              <span>
-                <span className="block text-label-sm text-on-surface-variant">Avg. Visitor Stay</span>
-                <span className="block font-headline-md text-headline-md text-on-surface">4.2 Days</span>
-              </span>
-            </span>
-            <Icon name="chevron_right" className="text-outline" />
-          </button>
-        </section>
-
-        <section className="mb-10">
-          <div className="mb-6 flex items-end justify-between gap-3">
-            <div>
-              <h2 className="font-headline-md text-headline-md text-on-surface">Regional Lead</h2>
-              <p className="text-body-md text-on-surface-variant">By Booking Volume</p>
-            </div>
-            <button
-              type="button"
-              aria-expanded={isRegionalReportOpen}
-              onClick={() => setIsRegionalReportOpen((open) => !open)}
-              className="shrink-0 text-label-lg text-primary hover:underline"
-            >
-              {isRegionalReportOpen ? 'Hide Report' : 'Full Report'}
-            </button>
-          </div>
-          <div className="space-y-6">
-            <MobileRegionBar name="Greater Accra" count="45,102" percent={92} color="bg-primary" />
-            <MobileRegionBar name="Central Region" count="32,840" percent={70} color="bg-secondary" />
-            <MobileRegionBar name="Ashanti Region" count="28,115" percent={58} color="bg-tertiary" />
-            <MobileRegionBar name="Volta Region" count="19,420" percent={42} color="bg-outline-variant" />
-          </div>
-          {isRegionalReportOpen && (
-            <div className="mt-5 space-y-3 rounded-xl border border-outline-variant/40 bg-surface-container-lowest p-4">
-              {regions.map((region) => (
-                <div key={region.name} className="flex items-center justify-between gap-3 text-label-sm">
-                  <span className="text-on-surface-variant">{region.name}</span>
-                  <span className="font-semibold text-on-surface">{region.visitors} visitors</span>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-
-        <section className="mb-6">
-          <div className="mb-4 flex items-center gap-2">
-            <Icon name="warning" className="text-error" />
-            <h2 className="font-headline-md text-headline-md text-on-surface">Priority Attention</h2>
-          </div>
-          <div className="space-y-3">
-            <article className="flex items-start gap-3 rounded-xl bg-error-container p-4">
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-on-error text-error">
-                <Icon name="heart_broken" />
-              </span>
-              <div className="min-w-0 flex-1">
-                <div className="mb-1 flex items-center justify-between gap-2">
-                  <h3 className="font-bold text-on-error-container">Mole Park Hub</h3>
-                  <span className="rounded bg-error px-2 py-0.5 text-[10px] font-bold uppercase text-white">
-                    Critical
-                  </span>
-                </div>
-                <p className="mb-3 text-label-sm text-on-error-container/80">
-                  Readiness Score: 34% (Power outage &amp; Staff shortage)
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setSupportDispatched(true)}
-                  disabled={supportDispatched}
-                  className="w-full rounded-lg bg-error px-3 py-2 text-label-sm font-semibold text-white transition-transform active:scale-95 disabled:cursor-default disabled:bg-primary"
-                >
-                  {supportDispatched ? 'Support Dispatched' : 'Dispatch Support'}
-                </button>
-              </div>
-            </article>
-
-            <article className="flex items-start gap-3 rounded-xl border border-secondary/20 bg-on-secondary-container/10 p-4">
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-secondary-container text-on-secondary-container">
-                <Icon name="construction" />
-              </span>
-              <div className="min-w-0 flex-1">
-                <div className="mb-1 flex items-center justify-between gap-2">
-                  <h3 className="font-bold text-on-secondary-container">Wli Falls Access</h3>
-                  <span className="rounded bg-secondary px-2 py-0.5 text-[10px] font-bold uppercase text-white">
-                    Medium
-                  </span>
-                </div>
-                <p className="mb-3 text-label-sm text-on-secondary-container/80">
-                  Readiness Score: 52% (Path maintenance required)
-                </p>
-                {incidentExpanded && (
-                  <p className="mb-3 rounded-lg bg-white/70 p-3 text-label-sm text-on-secondary-container">
-                    An access-path inspection and maintenance follow-up are recommended.
-                  </p>
-                )}
-                <button
-                  type="button"
-                  aria-expanded={incidentExpanded}
-                  onClick={() => setIncidentExpanded((expanded) => !expanded)}
-                  className="w-full rounded-lg bg-secondary px-3 py-2 text-label-sm font-semibold text-white transition-transform active:scale-95"
-                >
-                  {incidentExpanded ? 'Hide Incident' : 'View Incident'}
-                </button>
-              </div>
-            </article>
-          </div>
-        </section>
-
-        <section aria-label="Quick actions" className="mt-8 grid grid-cols-2 gap-4">
-          {[
-            { label: 'Audits', icon: 'assignment_turned_in' },
-            { label: 'Policies', icon: 'policy' },
-          ].map((action) => (
-            <button
-              key={action.label}
-              type="button"
-              aria-pressed={selectedQuickAction === action.label}
-              onClick={() => setSelectedQuickAction(action.label)}
-              className={`flex min-h-[92px] flex-col items-center justify-center rounded-xl border border-outline-variant/30 bg-surface-container-low p-4 text-center transition-colors hover:bg-primary/5 ${
-                selectedQuickAction === action.label ? 'ring-2 ring-primary' : ''
-              }`}
-            >
-              <Icon name={action.icon} className="mb-2 text-primary" />
-              <span className="text-label-lg text-on-surface">{action.label}</span>
-            </button>
-          ))}
-        </section>
-        {selectedQuickAction && (
-          <p role="status" className="mt-3 text-center text-xs text-on-surface-variant">
-            {selectedQuickAction} selected
-          </p>
-        )}
-      </main>
-
-      <nav
-        aria-label="Mobile admin navigation"
-        className="fixed bottom-0 z-50 flex w-full items-center justify-around border-t border-outline-variant/20 bg-surface px-2 pt-3 shadow-[0px_-4px_20px_rgba(0,0,0,0.05)] [padding-bottom:max(0.75rem,env(safe-area-inset-bottom))] lg:hidden"
+      {/* KPI strip */}
+      <section
+        aria-label="National tourism key indicators"
+        className="stagger grid grid-cols-2 overflow-hidden rounded-2xl border border-outline-variant/70 bg-surface-container-lowest lg:grid-cols-4"
       >
         {[
-          { label: 'Analytics', icon: 'analytics', href: '/admin', active: true },
-          { label: 'Verify', icon: 'verified_user', href: '/admin/operator-verification', active: false },
-          { label: 'Mod', icon: 'gavel', href: '/admin/content-moderation', active: false },
-          { label: 'Profile', icon: 'person', href: '/admin/settings', active: false },
-        ].map((item) => (
-          <a
-            key={item.label}
-            href={item.href}
-            aria-current={item.active ? 'page' : undefined}
-            className={`flex min-w-[64px] flex-col items-center justify-center rounded-xl px-4 py-1 transition-all active:scale-95 ${
-              item.active
-                ? 'scale-95 bg-primary-container font-bold text-on-primary-container'
-                : 'text-on-surface-variant hover:bg-surface-variant'
-            }`}
+          {
+            label: 'Visitor arrivals',
+            value: <CountUp value={1248500} />,
+            delta: 12.4,
+            note: 'Target 1.5M by Dec 2025',
+            progress: 83,
+          },
+          {
+            label: 'Tourism receipts',
+            value: <CountUp value={4.2} decimals={1} prefix="₵" suffix="B" />,
+            delta: 8.2,
+            note: 'Fiscal year 2024',
+          },
+          {
+            label: 'Licensed operators',
+            value: <CountUp value={2854} />,
+            delta: 6.9,
+            note: '92% compliance rate',
+          },
+          {
+            label: 'Average stay',
+            value: <CountUp value={4.2} decimals={1} suffix=" days" />,
+            delta: 7.7,
+            note: 'Up from 3.9 days',
+          },
+        ].map((kpi, i) => (
+          <div
+            key={kpi.label}
+            style={{ ['--i' as string]: i }}
+            className={`p-4 sm:p-6 ${i % 2 === 1 ? 'border-l border-outline-variant/60' : ''} ${
+              i >= 2 ? 'border-t border-outline-variant/60 lg:border-t-0' : ''
+            } ${i === 2 ? 'lg:border-l' : ''}`}
           >
-            <Icon name={item.icon} filled={item.active} />
-            <span className="mt-0.5 text-[10px] uppercase tracking-tighter">{item.label}</span>
-          </a>
+            <p className="text-[12px] font-medium uppercase tracking-[0.1em] text-on-surface-variant">{kpi.label}</p>
+            <p className="mt-2 font-display text-[26px] font-medium leading-none tracking-tight text-on-surface sm:text-[34px]">
+              {kpi.value}
+            </p>
+            <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1">
+              <AnalyticsDelta value={kpi.delta} label="versus 2023" />
+              <span className="text-[12px] text-outline">{kpi.note}</span>
+            </div>
+            {kpi.progress !== undefined && (
+              <div className="mt-3 h-1 w-full overflow-hidden rounded-full bg-surface-container" aria-hidden="true">
+                <div className="admin-animate-bar h-full rounded-full bg-secondary-container" style={{ width: `${kpi.progress}%` }} />
+              </div>
+            )}
+          </div>
         ))}
-      </nav>
+      </section>
 
-      <main className="hidden min-h-screen lg:ml-64 lg:block">
-        <header className="sticky top-0 z-40 flex h-16 w-full items-center justify-between border-b border-outline-variant bg-surface px-4 sm:px-6 lg:px-gutter">
-          <div className="flex min-w-0 items-center gap-3 sm:gap-4">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary lg:hidden">
-              <Icon name="castle" className="text-white" filled />
-            </div>
-            <h1 className="whitespace-nowrap font-headline-md text-headline-md text-on-surface">
-              GTA Dashboard
-            </h1>
-            <div className="hidden h-6 w-px bg-outline-variant sm:block" />
-            <span className="hidden whitespace-nowrap text-label-lg font-medium text-on-surface-variant sm:block">
-              Analytics Overview
-            </span>
-          </div>
-          <div className="flex items-center gap-3 sm:gap-6">
-            <label className="relative hidden lg:block">
-              <Icon name="search" className="absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-variant" />
-              <input
-                type="search"
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder="Search data..."
-                className="w-64 rounded-full border-none bg-surface-container-low py-2 pl-10 pr-4 text-body-md placeholder:text-on-surface-variant/70 focus:ring-2 focus:ring-primary"
+      {/* Trend + pending */}
+      <div className="mt-6 grid grid-cols-1 gap-6 xl:grid-cols-12">
+        <Reveal className="xl:col-span-8">
+          <AnalyticsPanel
+            title={trendMetric === 'arrivals' ? 'Monthly visitor arrivals' : 'Monthly tourism receipts'}
+            description="2024 against 2023. Hover or use arrow keys to compare months."
+            actions={
+              <AnalyticsSegmented
+                label="Trend measure"
+                value={trendMetric}
+                onChange={setTrendMetric}
+                options={[
+                  { value: 'arrivals', label: 'Arrivals' },
+                  { value: 'receipts', label: 'Receipts' },
+                ]}
+                size="sm"
               />
-            </label>
-            <div className="flex items-center gap-3 sm:gap-4">
-              <button
-                type="button"
-                aria-label="Notifications"
-                className="text-on-surface-variant transition-colors hover:text-primary"
-              >
-                <Icon name="notifications" />
-              </button>
-              <button
-                type="button"
-                aria-label="Help"
-                className="hidden text-on-surface-variant transition-colors hover:text-primary sm:block"
-              >
-                <Icon name="help" />
-              </button>
-              <button
-                type="button"
-                aria-label="Apps"
-                className="hidden text-on-surface-variant transition-colors hover:text-primary sm:block"
-              >
-                <Icon name="apps" />
-              </button>
-              <div className="h-10 w-10 overflow-hidden rounded-full border-2 border-primary-container">
-                <img
-                  alt="GTA administrator"
-                  className="h-full w-full object-cover"
-                  src="https://lh3.googleusercontent.com/aida-public/AB6AXuA-0G64D3a2LnQAmfuy-qijPcI-JvNvAhZkmnKL5xV07UGoY8O67sEw0YcgCiYONmi0GnlzJ4LkLyJRqCapOma6iQfLOBtID_vJ-p9ggVMyvKf5T9znUXiwiuIDuqzRZFR4nhR_TMhzY8VeXsjwTYcJ6F9o115mHzgR6R2I0bqyT9fBLzxs0ihxNwb7Sg_kkRKKABtCB5lqtByOrkRGkMtNh3sJW9z-eB8B6gxioZpgyryyr3CKgvJaB4lMbM_Ni93l3Prg3aA-jpnI"
-                />
-              </div>
+            }
+            bodyClassName="px-3 pb-4 pt-5 sm:px-5"
+          >
+            <AnalyticsTrendChart
+              data={trendData}
+              animationKey={trendMetric}
+              seriesLabel="2024"
+              previousLabel="2023"
+              ariaLabel={
+                trendMetric === 'arrivals'
+                  ? 'Line chart of monthly visitor arrivals, 2024 versus 2023. Arrivals peak in August at 127,900.'
+                  : 'Line chart of monthly tourism receipts, 2024 versus 2023. Receipts peak in August at 430 million cedis.'
+              }
+              format={
+                trendMetric === 'arrivals'
+                  ? (v) => Math.round(v).toLocaleString('en-US')
+                  : (v) => `₵${Math.round(v)}M`
+              }
+              formatAxis={trendMetric === 'arrivals' ? (v) => `${Math.round(v / 1000)}k` : (v) => `₵${Math.round(v)}M`}
+            />
+            <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 px-2 text-[12px] text-on-surface-variant">
+              <span className="flex items-center gap-2">
+                <span className="h-0.5 w-4 rounded-full bg-primary" /> 2024
+              </span>
+              <span className="flex items-center gap-2">
+                <span className="w-4 border-t border-dashed border-outline" /> 2023
+              </span>
+              <span className="flex items-center gap-2">
+                <span className="h-2 w-2 rounded-full bg-secondary-container" /> Peak month — August (PANAFEST &amp; Homowo season)
+              </span>
             </div>
-          </div>
-        </header>
+          </AnalyticsPanel>
+        </Reveal>
 
-        <div className="mx-auto max-w-7xl space-y-8 p-4 sm:p-6 lg:p-8">
-          <section aria-label="National tourism key performance indicators" className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-4">
-            <KpiCard
-              icon="groups"
-              change="+12.4% ↑"
-              label="Total Annual Visitors"
-              value="1,248,500"
-              note="Target: 1.5M by Dec 2024"
-              accent="border-primary"
-              iconColor="bg-primary/10 text-primary"
-              changeColor="text-primary"
-            />
-            <KpiCard
-              icon="payments"
-              change="+8.2% ↑"
-              label="Estimated Revenue (GHS)"
-              value="4.2B"
-              note="Fiscal Year 2023-24"
-              accent="border-secondary-container"
-              iconColor="bg-secondary-container/10 text-on-secondary-container"
-              changeColor="text-primary"
-            />
-            <KpiCard
-              icon="verified"
-              change="3,420"
-              label="Active Operators"
-              value="2,854"
-              note="92% Compliance Rate"
-              accent="border-tertiary"
-              iconColor="bg-tertiary/10 text-tertiary"
-              changeColor="text-on-surface-variant"
-            />
-            <KpiCard
-              icon="trending_up"
-              change="High"
-              label="Regional Growth %"
-              value="15.8%"
-              note="Avg. Across 16 Regions"
-              accent="border-outline"
-              iconColor="bg-outline/10 text-on-surface"
-              changeColor="text-primary"
-            />
-          </section>
-
-          <section className="grid grid-cols-1 gap-8 lg:grid-cols-12">
-            <article className="flex flex-col rounded-xl bg-surface-container-lowest p-5 shadow-[0px_4px_20px_rgba(0,0,0,0.05)] sm:p-8 lg:col-span-7">
-              <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-                <h2 className="font-headline-md text-headline-md">Visitor Distribution</h2>
-                <div className="flex gap-2" aria-label="Visitor type">
-                  <span className="rounded-full bg-primary/10 px-3 py-1 text-label-sm font-bold text-primary">
-                    Domestic
-                  </span>
-                  <span className="rounded-full bg-secondary-container/10 px-3 py-1 text-label-sm font-bold text-on-secondary-container">
-                    International
-                  </span>
-                </div>
-              </div>
-              <div
-                className="group relative min-h-[400px] flex-1 overflow-hidden rounded-xl bg-surface-container-low"
-                onMouseMove={(event) => {
-                  const bounds = event.currentTarget.getBoundingClientRect();
-                  const x = (event.clientX - bounds.left) / bounds.width - 0.5;
-                  const y = (event.clientY - bounds.top) / bounds.height - 0.5;
-                  const image = event.currentTarget.querySelector('img');
-                  if (image) image.style.transform = `translate(${x * 10}px, ${y * 10}px)`;
-                }}
-                onMouseLeave={(event) => {
-                  const image = event.currentTarget.querySelector('img');
-                  if (image) image.style.transform = 'translate(0, 0)';
-                }}
-              >
-                <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_50%,_#2e7d32_0%,_transparent_70%)] opacity-40 transition-opacity group-hover:opacity-60" />
-                <div className="flex h-full min-h-[400px] items-center justify-center p-4">
-                  <img
-                    alt="Heatmap of visitor distribution across Ghana, with hotspots around Greater Accra and Kumasi"
-                    className="max-h-full max-w-full object-contain drop-shadow-lg transition-transform duration-200"
-                    src="https://lh3.googleusercontent.com/aida-public/AB6AXuCza7tsE7tyCAl1VkT8om0C7GRcx4xFk1xzdoeuPwkMs2xaNwRNfpdNCRVbVGeZgXZ5qI6cBTmz6Bw1MNBdEDGCA9RJAOHMrLPSRrz_WRAybdl2ko8cK1ba_C8ijW9k0ITNcSlDkRtRXJ2Gk92vCt4r_6jUFtjY_z0ljLS5-47fGkzjw1FM5PU-fGcJ9VgtkVqKwN9FV5KHWAs4LgDZfHxcYSDuOnr4qLtSTZky56ikPuklpgoTTFLHuKKL-jLgxZgEnkdmeFfmcUL-"
-                  />
-                </div>
-                <div className="pointer-events-none absolute right-1/4 top-1/4 rounded-lg border border-primary/20 bg-white/90 p-3 shadow-xl backdrop-blur">
-                  <p className="text-label-sm font-bold text-primary">Greater Accra</p>
-                  <p className="font-headline-md text-headline-md leading-none">42.5%</p>
-                  <p className="text-xs text-on-surface-variant">Density Index: 0.94</p>
-                </div>
-              </div>
-            </article>
-
-            <article className="flex flex-col rounded-xl bg-surface-container-lowest p-5 shadow-[0px_4px_20px_rgba(0,0,0,0.05)] sm:p-8 lg:col-span-5">
-              <div className="mb-6 flex items-center justify-between">
-                <h2 className="font-headline-md text-headline-md">Seasonal Trends</h2>
-                <button type="button" aria-label="More seasonal trend options" className="text-on-surface-variant">
-                  <Icon name="more_vert" />
-                </button>
-              </div>
-              <div className="flex flex-1 flex-col justify-between">
-                <div
-                  role="img"
-                  aria-label="Monthly visitor trend chart. Visitor counts peak in October and November."
-                  className="chart-gradient relative flex h-64 w-full items-end gap-2 border-b border-l border-outline-variant px-2"
-                >
-                  {seasonalBars.map((bar) => (
-                    <div
-                      key={bar.month}
-                      title={bar.month}
-                      className={`group relative flex-1 rounded-t-sm ${bar.color}`}
-                      style={{ height: `${bar.height}%` }}
+        <Reveal className="xl:col-span-4" delay={90}>
+          <AnalyticsPanel
+            title="Needs your attention"
+            description="Queues waiting on GTA staff today."
+            bodyClassName=""
+            className="h-full"
+          >
+            <ul className="divide-y divide-outline-variant/60">
+              {pending.map((item) => (
+                <li key={item.label}>
+                  <Link
+                    href={item.href}
+                    className="group flex items-center gap-4 px-5 py-4 transition-colors hover:bg-surface-container-low sm:px-6"
+                  >
+                    <span className="font-display text-[30px] font-medium leading-none tracking-tight text-on-surface tabular">
+                      {item.count}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center gap-2 text-[14px] font-medium text-on-surface">
+                        {item.label}
+                        {item.urgent && <span className="h-1.5 w-1.5 rounded-full bg-clay" aria-label="Overdue" />}
+                      </span>
+                      <span className="block truncate text-[12px] text-on-surface-variant">{item.detail}</span>
+                    </span>
+                    <Icon
+                      name="arrow_forward"
+                      className="text-[18px] text-outline transition-transform duration-300 group-hover:translate-x-0.5 group-hover:text-primary"
+                    />
+                  </Link>
+                </li>
+              ))}
+            </ul>
+            <div className="border-t border-outline-variant/60 px-5 py-4 sm:px-6">
+              <p className="mb-2 text-[12px] font-medium uppercase tracking-[0.1em] text-outline">Quick actions</p>
+              <div className="grid grid-cols-2 gap-2">
+                {[
+                  { label: 'Audits', icon: 'assignment_turned_in', message: 'Site audit planner opened for Q1 2025.' },
+                  { label: 'Policies', icon: 'policy', message: 'Policy library: 12 active guidelines.' },
+                ].map((action) => {
+                  const active = selectedQuickAction === action.label;
+                  return (
+                    <button
+                      key={action.label}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => {
+                        setSelectedQuickAction(action.label);
+                        push(action.message, 'info');
+                      }}
+                      className={`press flex items-center gap-2 rounded-xl border px-3 py-2.5 text-[13px] font-medium transition-colors ${
+                        active
+                          ? 'border-primary/40 bg-primary/[0.06] text-primary'
+                          : 'border-outline-variant text-on-surface hover:border-on-surface/30'
+                      }`}
                     >
-                      {(bar.month === 'Apr' || bar.month === 'Sep') && (
-                        <span
-                          className={`absolute -top-8 left-1/2 -translate-x-1/2 text-xs font-bold ${
-                            bar.month === 'Apr' ? 'text-primary' : 'text-on-secondary-container'
-                          }`}
-                        >
-                          {bar.month === 'Apr' ? 'Apr' : 'Sept'}
-                        </span>
-                      )}
-                    </div>
-                  ))}
-                </div>
-                <div className="mt-8 space-y-4">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-3">
-                      <div className="h-3 w-3 rounded-full bg-primary" />
-                      <span className="text-label-lg font-medium">2023 (Actual)</span>
-                    </div>
-                    <span className="font-bold text-primary">1.2M</span>
-                  </div>
-                  <div className="flex items-center justify-between border-t border-outline-variant pt-4">
-                    <div className="flex items-center gap-3">
-                      <div className="h-3 w-3 rounded-full bg-secondary-container" />
-                      <span className="text-label-lg font-medium">2022 (Actual)</span>
-                    </div>
-                    <span className="font-bold text-on-secondary-container">0.9M</span>
-                  </div>
-                </div>
+                      <Icon name={action.icon} className="text-[18px]" filled={active} />
+                      {action.label}
+                    </button>
+                  );
+                })}
               </div>
-            </article>
-          </section>
-
-          <section className="overflow-hidden rounded-xl bg-surface-container-lowest shadow-[0px_4px_20px_rgba(0,0,0,0.05)]">
-            <div className="flex flex-col justify-between gap-5 border-b border-outline-variant p-5 sm:flex-row sm:items-center sm:p-8">
-              <div>
-                <h2 className="font-headline-md text-headline-md">Top 5 Regions by Growth</h2>
-                <p className="text-body-md text-on-surface-variant">
-                  Regional performance metrics for the current quarter.
+              {selectedQuickAction && (
+                <p role="status" className="mt-2 text-[12px] text-on-surface-variant">
+                  {selectedQuickAction} selected
                 </p>
-              </div>
-              <div className="flex flex-wrap gap-3 sm:gap-4">
-                <button
-                  type="button"
-                  onClick={() => downloadCsv(filteredRegions)}
-                  className="rounded-lg border border-outline px-4 py-2 text-on-surface-variant transition-colors hover:bg-surface-container-high"
-                >
-                  Export CSV
-                </button>
-                <div className="relative">
+              )}
+            </div>
+          </AnalyticsPanel>
+        </Reveal>
+      </div>
+
+      {/* Regional breakdown + origins */}
+      <div className="mt-6 grid grid-cols-1 gap-6 xl:grid-cols-12">
+        <Reveal className="xl:col-span-8">
+          <AnalyticsPanel
+            id="regions"
+            title="Regional breakdown"
+            description={`All sixteen regions, ranked by ${regionMetric === 'visitors' ? 'visitor arrivals' : 'tourism receipts'}. ${fastestGrowing.name} is growing fastest (+${fastestGrowing.growth}%).`}
+            actions={
+              <AnalyticsSegmented
+                label="Regional measure"
+                value={regionMetric}
+                onChange={setRegionMetric}
+                options={[
+                  { value: 'visitors', label: 'Visitors' },
+                  { value: 'revenue', label: 'Receipts' },
+                ]}
+                size="sm"
+              />
+            }
+          >
+            <div className="mb-5 flex flex-col gap-2 sm:flex-row sm:items-center">
+              <label className="relative min-w-0 flex-1">
+                <span className="sr-only">Search regions</span>
+                <Icon name="search" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[18px] text-outline" />
+                <input
+                  type="search"
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                  placeholder="Search a region or hub, e.g. Mole"
+                  className={`${analyticsInputClass} pl-10`}
+                />
+              </label>
+              <div className="flex gap-2">
+                <div className="relative flex-1 sm:flex-none">
                   <button
                     type="button"
                     aria-expanded={isFilterOpen}
+                    aria-controls="region-filter-menu"
                     onClick={() => setIsFilterOpen((open) => !open)}
-                    className="flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-white shadow-md hover:opacity-90"
+                    className={`${analyticsButton.secondary} w-full ${selectedRegion !== 'All regions' ? 'border-primary/40 text-primary' : ''}`}
                   >
                     <Icon name="filter_list" className="text-[18px]" />
-                    Filter Data
+                    {selectedRegion === 'All regions' ? 'Filter' : selectedRegion}
                   </button>
                   {isFilterOpen && (
-                    <div className="absolute right-0 z-20 mt-2 w-52 rounded-lg border border-outline-variant bg-surface-container-lowest p-3 shadow-xl">
-                      <label className="block text-label-sm text-on-surface-variant" htmlFor="region-filter">
+                    <div
+                      id="region-filter-menu"
+                      className="absolute right-0 z-20 mt-2 w-60 animate-slide-down rounded-xl border border-outline-variant bg-surface-container-lowest p-3 shadow-lift"
+                    >
+                      <label className="block text-[12px] font-medium text-on-surface-variant" htmlFor="region-filter">
                         Filter by region
                       </label>
                       <select
                         id="region-filter"
                         value={selectedRegion}
-                        onChange={(event) => setSelectedRegion(event.target.value)}
-                        className="mt-2 w-full rounded-md border-outline-variant bg-surface text-sm focus:border-primary focus:ring-primary"
+                        onChange={(event) => {
+                          setSelectedRegion(event.target.value);
+                          setIsFilterOpen(false);
+                        }}
+                        className={`${analyticsInputClass} mt-2`}
                       >
                         <option>All regions</option>
                         {regions.map((region) => (
                           <option key={region.name}>{region.name}</option>
                         ))}
                       </select>
+                      {selectedRegion !== 'All regions' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedRegion('All regions');
+                            setIsFilterOpen(false);
+                          }}
+                          className="mt-2 text-[13px] font-medium text-primary link-underline"
+                        >
+                          Clear filter
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
+                <button type="button" onClick={exportRegions} className={analyticsButton.icon} aria-label="Export regions as CSV" title="Export CSV">
+                  <Icon name="download" className="text-[18px]" />
+                </button>
               </div>
             </div>
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[700px] text-left">
-                <thead className="bg-surface-container-low text-label-lg text-on-surface-variant">
-                  <tr>
-                    <th scope="col" className="px-8 py-4 font-semibold">Region Name</th>
-                    <th scope="col" className="px-8 py-4 font-semibold">Visitor Count</th>
-                    <th scope="col" className="px-8 py-4 font-semibold">Growth Rate</th>
-                    <th scope="col" className="px-8 py-4 font-semibold">Revenue Contribution</th>
-                    <th scope="col" className="px-8 py-4 text-right font-semibold">Trend</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-outline-variant">
-                  {filteredRegions.map((region) => (
-                    <tr key={region.name} className="transition-colors hover:bg-surface-container-low/50">
-                      <td className="flex items-center gap-3 px-8 py-5">
-                        <div className="flex h-8 w-8 items-center justify-center rounded bg-primary/10 text-primary">
-                          <Icon name="map" />
-                        </div>
-                        <span className="font-bold">{region.name}</span>
-                      </td>
-                      <td className="px-8 py-5 text-body-md">{region.visitors}</td>
-                      <td className="px-8 py-5">
-                        <span
-                          className={`rounded-full px-2 py-1 text-label-sm font-bold ${
-                            region.growth > 5
-                              ? 'bg-primary/10 text-primary'
-                              : 'bg-secondary-container/10 text-on-secondary-container'
-                          }`}
-                        >
-                          +{region.growth}%
-                        </span>
-                      </td>
-                      <td className="px-8 py-5 text-body-md">{region.revenue}</td>
-                      <td className="px-8 py-5 text-right">
-                        <Icon
-                          name={region.trend === 'up' ? 'trending_up' : 'trending_flat'}
-                          className={region.trend === 'up' ? 'text-primary' : 'text-on-secondary-container'}
-                        />
-                      </td>
-                    </tr>
-                  ))}
-                  {filteredRegions.length === 0 && (
-                    <tr>
-                      <td colSpan={5} className="px-8 py-10 text-center text-sm text-on-surface-variant">
-                        No regions match your search.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
+
+            <AnalyticsBarList
+              ranked
+              highlightId={rankedRegions[0]?.name}
+              max={Math.max(...regions.map((r) => r[regionMetric]))}
+              emptyMessage="No regions match your search."
+              items={visibleRegions.map((region) => ({
+                id: region.name,
+                label: region.name,
+                caption: region.hub,
+                value: region[regionMetric],
+                display: regionMetric === 'visitors' ? formatVisitors(region.visitors) : formatCedisMillions(region.revenue),
+                trailing: <AnalyticsDelta value={region.growth} label="growth versus 2023" />,
+              }))}
+            />
+
+            {rankedRegions.length > 8 && (
+              <button
+                type="button"
+                aria-expanded={isRegionalReportOpen}
+                onClick={() => setIsRegionalReportOpen((open) => !open)}
+                className="group mt-5 inline-flex items-center gap-1.5 text-[13px] font-medium text-primary"
+              >
+                {isRegionalReportOpen ? 'Show top 8 only' : `Show all ${rankedRegions.length} regions`}
+                <Icon
+                  name="expand_more"
+                  className={`text-[18px] transition-transform duration-300 ${isRegionalReportOpen ? 'rotate-180' : ''}`}
+                />
+              </button>
+            )}
+          </AnalyticsPanel>
+        </Reveal>
+
+        <Reveal className="xl:col-span-4" delay={90}>
+          <AnalyticsPanel title="Where visitors come from" description="Share of 2024 arrivals." className="h-full">
+            <div>
+              <div className="flex items-baseline justify-between">
+                <p className="text-[13px] font-medium text-on-surface">Domestic</p>
+                <p className="text-[13px] font-medium text-on-surface">International</p>
+              </div>
+              <div className="mt-2 flex h-3 w-full gap-0.5 overflow-hidden rounded-full" aria-hidden="true">
+                <div className="admin-animate-bar h-full rounded-l-full bg-primary" style={{ width: '58%' }} />
+                <div className="admin-animate-bar h-full flex-1 rounded-r-full bg-ocean-bright" style={{ animationDelay: '200ms' }} />
+              </div>
+              <div className="mt-1.5 flex justify-between text-[22px] font-display font-medium tracking-tight text-on-surface tabular">
+                <span>58%</span>
+                <span>42%</span>
+              </div>
+              <p className="sr-only">Domestic travellers made up 58 percent of arrivals, international 42 percent.</p>
             </div>
-          </section>
-        </div>
-      </main>
-    </div>
+
+            <div className="mt-6 border-t border-outline-variant/60 pt-5">
+              <p className="mb-4 text-[12px] font-medium uppercase tracking-[0.1em] text-outline">Top international markets</p>
+              <AnalyticsBarList
+                dense
+                items={originMarkets.map((market) => ({
+                  id: market.name,
+                  label: market.name,
+                  value: market.share,
+                  display: `${market.share.toFixed(1)}%`,
+                }))}
+                max={originMarkets[0].share}
+              />
+              <p className="mt-4 text-[12px] leading-relaxed text-outline">
+                Share of international arrivals. Diaspora travel from the US and UK rose 19% after the December festival season.
+              </p>
+            </div>
+          </AnalyticsPanel>
+        </Reveal>
+      </div>
+
+      {/* Readiness + activity */}
+      <div className="mt-6 grid grid-cols-1 gap-6 xl:grid-cols-12">
+        <Reveal className="xl:col-span-7">
+          <AnalyticsPanel
+            id="readiness"
+            title="Site readiness alerts"
+            description="Attractions below the 60% readiness threshold."
+            bodyClassName=""
+            className="h-full"
+          >
+            <ul className="divide-y divide-outline-variant/60">
+              <li className="flex flex-col gap-4 px-5 py-5 sm:flex-row sm:items-start sm:px-6">
+                <div className="flex flex-1 items-start gap-4">
+                  <ReadinessGauge score={34} tone="danger" />
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-[15px] font-semibold text-on-surface">Mole National Park visitor hub</h3>
+                      <AnalyticsPill tone="danger">Critical</AnalyticsPill>
+                    </div>
+                    <p className="mt-1 text-[13px] text-on-surface-variant">
+                      Savannah Region · Power outage since Tuesday and two rangers on leave.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSupportDispatched(true);
+                    push('Support team dispatched to Mole National Park.');
+                  }}
+                  disabled={supportDispatched}
+                  className={`press inline-flex shrink-0 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-[13px] font-medium transition-colors ${
+                    supportDispatched
+                      ? 'cursor-default bg-primary/10 text-primary'
+                      : 'bg-error text-on-error hover:bg-error/90'
+                  }`}
+                >
+                  <Icon name={supportDispatched ? 'check' : 'local_shipping'} className="text-[18px]" />
+                  {supportDispatched ? 'Support dispatched' : 'Dispatch support'}
+                </button>
+              </li>
+              <li className="px-5 py-5 sm:px-6">
+                <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
+                  <div className="flex flex-1 items-start gap-4">
+                    <ReadinessGauge score={52} tone="warning" />
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-[15px] font-semibold text-on-surface">Wli Falls upper trail</h3>
+                        <AnalyticsPill tone="warning">Medium</AnalyticsPill>
+                      </div>
+                      <p className="mt-1 text-[13px] text-on-surface-variant">
+                        Volta Region · Path maintenance required after heavy rain.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    aria-expanded={incidentExpanded}
+                    aria-controls="wli-incident"
+                    onClick={() => setIncidentExpanded((expanded) => !expanded)}
+                    className={`${analyticsButton.secondary} shrink-0 text-[13px]`}
+                  >
+                    {incidentExpanded ? 'Hide incident' : 'View incident'}
+                    <Icon
+                      name="expand_more"
+                      className={`text-[18px] transition-transform duration-300 ${incidentExpanded ? 'rotate-180' : ''}`}
+                    />
+                  </button>
+                </div>
+                <div
+                  id="wli-incident"
+                  className={`grid transition-[grid-template-rows,opacity] duration-500 ease-out-expo ${
+                    incidentExpanded ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'
+                  }`}
+                >
+                  <div className="overflow-hidden">
+                    <dl className="mt-4 grid grid-cols-1 gap-3 rounded-xl bg-surface-container-low p-4 text-[13px] sm:grid-cols-3">
+                      <div>
+                        <dt className="text-outline">Reported</dt>
+                        <dd className="font-medium text-on-surface">14 Nov · Hohoe district office</dd>
+                      </div>
+                      <div>
+                        <dt className="text-outline">Impact</dt>
+                        <dd className="font-medium text-on-surface">Upper falls closed, lower falls open</dd>
+                      </div>
+                      <div>
+                        <dt className="text-outline">Recommended</dt>
+                        <dd className="font-medium text-on-surface">Access-path inspection and maintenance follow-up</dd>
+                      </div>
+                    </dl>
+                  </div>
+                </div>
+              </li>
+            </ul>
+          </AnalyticsPanel>
+        </Reveal>
+
+        <Reveal className="xl:col-span-5" delay={90}>
+          <AnalyticsPanel
+            title="Recent activity"
+            description="Across verification, moderation and reporting."
+            className="h-full"
+            actions={
+              <span className="inline-flex items-center gap-1.5 text-[12px] text-on-surface-variant">
+                <span className="relative flex h-2 w-2">
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-primary/50" />
+                  <span className="relative inline-flex h-2 w-2 rounded-full bg-primary" />
+                </span>
+                Live
+              </span>
+            }
+          >
+            <ol className="relative space-y-5 before:absolute before:bottom-2 before:left-[15px] before:top-2 before:w-px before:bg-outline-variant/70">
+              {activity.map((item, i) => (
+                <li key={i} className="relative flex gap-4">
+                  <span
+                    className={`relative z-10 flex h-8 w-8 shrink-0 items-center justify-center rounded-full border bg-surface-container-lowest ${
+                      item.tone === 'success'
+                        ? 'border-primary/30 text-primary'
+                        : item.tone === 'warning'
+                          ? 'border-sunset/40 text-sunset'
+                          : item.tone === 'danger'
+                            ? 'border-error/30 text-error'
+                            : 'border-ocean/30 text-ocean'
+                    }`}
+                  >
+                    <Icon name={item.icon} className="text-[16px]" />
+                  </span>
+                  <div className="min-w-0 flex-1 pt-0.5">
+                    <p className="text-[14px] leading-snug text-on-surface">{item.text}</p>
+                    <p className="mt-0.5 text-[12px] text-outline">
+                      <span className="tabular">{item.time}</span> · {item.who}
+                    </p>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          </AnalyticsPanel>
+        </Reveal>
+      </div>
+
+      <p className="mt-10 border-t border-outline-variant/60 pt-5 text-[12px] text-outline">
+        Source: GTA arrivals register, Ghana Immigration Service and licensed operator returns. Receipts in Ghana cedis, nominal.
+      </p>
+
+      <AnalyticsToastViewport toasts={toasts} dismiss={dismiss} />
+    </PortalShell>
   );
 }
 
-function KpiCard({
-  icon,
-  change,
-  label,
-  value,
-  note,
-  accent,
-  iconColor,
-  changeColor,
-}: {
-  icon: string;
-  change: string;
-  label: string;
-  value: string;
-  note: string;
-  accent: string;
-  iconColor: string;
-  changeColor: string;
-}) {
-  return (
-    <article
-      className={`rounded-xl border-l-4 ${accent} bg-surface-container-lowest p-6 shadow-[0px_4px_20px_rgba(0,0,0,0.05)]`}
-    >
-      <div className="mb-4 flex items-start justify-between">
-        <div className={`rounded-lg p-2 ${iconColor}`}>
-          <Icon name={icon} />
-        </div>
-        <span className={`text-label-sm font-bold ${changeColor}`}>{change}</span>
-      </div>
-      <h3 className="text-label-lg font-medium text-on-surface-variant">{label}</h3>
-      <p className="mt-1 font-headline-lg text-headline-lg">{value}</p>
-      <p className="mt-2 text-label-sm text-on-surface-variant opacity-60">{note}</p>
-    </article>
-  );
-}
+/* ------------------------------------------------------------------ */
+/*  Readiness gauge — small ring                                       */
+/* ------------------------------------------------------------------ */
 
-function MobileRegionBar({
-  name,
-  count,
-  percent,
-  color,
-}: {
-  name: string;
-  count: string;
-  percent: number;
-  color: string;
-}) {
+function ReadinessGauge({ score, tone }: { score: number; tone: 'danger' | 'warning' }) {
+  const r = 18;
+  const c = 2 * Math.PI * r;
   return (
-    <div className="space-y-2">
-      <div className="flex justify-between gap-3 text-label-lg">
-        <span>{name}</span>
-        <span className="font-bold text-on-surface">{count}</span>
-      </div>
-      <div className="h-3 w-full overflow-hidden rounded-full bg-surface-variant">
-        <div
-          className={`admin-animate-bar h-full rounded-full ${color}`}
-          style={{ width: `${percent}%` }}
+    <span className="relative flex h-12 w-12 shrink-0 items-center justify-center" role="img" aria-label={`Readiness score ${score}%`}>
+      <svg viewBox="0 0 44 44" className="absolute inset-0 h-12 w-12 -rotate-90" aria-hidden="true">
+        <circle cx="22" cy="22" r={r} fill="none" strokeWidth="3.5" className="stroke-surface-container" />
+        <circle
+          cx="22"
+          cy="22"
+          r={r}
+          fill="none"
+          strokeWidth="3.5"
+          strokeLinecap="round"
+          strokeDasharray={c}
+          strokeDashoffset={c * (1 - score / 100)}
+          className={tone === 'danger' ? 'stroke-error' : 'stroke-secondary-container'}
         />
-      </div>
-    </div>
+      </svg>
+      <span className="text-[12px] font-semibold text-on-surface tabular">{score}%</span>
+    </span>
   );
 }

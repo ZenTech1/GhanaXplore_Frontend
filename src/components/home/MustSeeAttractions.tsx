@@ -1,429 +1,327 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useEffect, useRef, useState } from 'react';
+import { CreepyButton } from '@/components/ui/CreepyButton';
+import { Reveal } from '@/components/ui/Reveal';
+import { attractionsApi, type ApiAttraction } from '@/lib/api/attractions';
+import { useLocaleHref } from './useLocaleHref';
+
+type Attraction = {
+  id: string;
+  name: string;
+  category: string;
+  region: string;
+  rating: number;
+  reviews: number;
+  price: number | null;
+  duration: string;
+  blurb: string;
+  image: string;
+};
+
+const LEAD: Attraction = {
+  id: 'kakum-national-park',
+  name: 'Kakum Canopy Walkway',
+  category: 'Rainforest',
+  region: 'Central Region',
+  rating: 4.9,
+  reviews: 2184,
+  price: 45,
+  duration: '2–3 hrs',
+  blurb:
+    'Seven rope bridges strung 40 metres above one of West Africa’s last stands of primary rainforest. Go at 8am, before the school groups, when the hornbills are still calling.',
+  image: '/images/Boti Falls.png',
+};
+
+const MORE: Attraction[] = [
+  {
+    id: 'cape-coast-castle',
+    name: 'Cape Coast Castle',
+    category: 'Heritage',
+    region: 'Central Region',
+    rating: 4.8,
+    reviews: 1736,
+    price: 60,
+    duration: '90 min',
+    blurb: 'A guided walk through the dungeons and the Door of No Return. Sobering, essential.',
+    image: '/images/Elmina Castle.png',
+  },
+  {
+    id: 'mole-national-park',
+    name: 'Mole Walking Safari',
+    category: 'Wildlife',
+    region: 'Savannah Region',
+    rating: 4.8,
+    reviews: 942,
+    price: 80,
+    duration: 'Half day',
+    blurb: 'On foot with an armed ranger, close enough to hear the elephants drinking.',
+    image: '/images/Mole National Park.png',
+  },
+  {
+    id: 'makola-market',
+    name: 'Makola Market',
+    category: 'Culture',
+    region: 'Greater Accra',
+    rating: 4.7,
+    reviews: 1210,
+    price: null,
+    duration: 'Flexible',
+    blurb: 'Fabric, smoked fish and shea butter in a maze run by the formidable market queens.',
+    image: '/images/Lake Volta.png',
+  },
+];
+
+const THEMES = [
+  { label: 'Waterfalls', icon: 'water', iconTone: 'text-ocean' },
+  { label: 'Castles & forts', icon: 'fort', iconTone: 'text-brown' },
+  { label: 'Food trails', icon: 'restaurant', iconTone: 'text-sunset' },
+  { label: 'Festivals', icon: 'celebration', iconTone: 'text-gold-deep' },
+  { label: 'Beaches', icon: 'beach_access', iconTone: 'text-ocean-bright' },
+];
+
+function Price({ value }: { value: number | null }) {
+  if (value === null) return <span className="font-medium text-primary">Free entry</span>;
+  return (
+    <span className="tabular font-medium text-on-surface">
+      ₵{value}
+      <span className="font-normal text-on-surface-variant"> / person</span>
+    </span>
+  );
+}
+
+function Rating({ value, reviews, invert = false }: { value: number; reviews: number; invert?: boolean }) {
+  return (
+    <span className={`inline-flex items-center gap-1 ${invert ? 'text-white' : 'text-on-surface'}`}>
+      <span
+        className="material-symbols-outlined text-[16px] text-secondary-container"
+        style={{ fontVariationSettings: "'FILL' 1" }}
+        aria-hidden="true"
+      >
+        star
+      </span>
+      <span className="tabular font-medium">{value.toFixed(1)}</span>
+      <span className={`tabular ${invert ? 'text-white/70' : 'text-on-surface-variant'}`}>
+        ({reviews.toLocaleString('en-US')})
+      </span>
+      <span className="sr-only">out of 5 from {reviews} reviews</span>
+    </span>
+  );
+}
+
+function safeImageUrl(url: string | undefined, fallback: string): string {
+  if (!url) return encodeURI(fallback);
+  const trimmed = url.trim();
+  if (trimmed.startsWith('/')) return encodeURI(trimmed);
+  if (/^https?:\/\//i.test(trimmed) && !trimmed.includes('example.com')) return trimmed;
+  return encodeURI(fallback);
+}
+
+function mapApiToHighlight(item: ApiAttraction, fallbackImage: string): Attraction {
+  return {
+    id: item.id,
+    name: item.name,
+    category: item.category,
+    region: item.region,
+    rating: 4.8,
+    reviews: 0,
+    price: item.entry_fee_ghs && item.entry_fee_ghs > 0 ? item.entry_fee_ghs : null,
+    duration: item.opening_hours || 'Flexible',
+    blurb: item.short_description || item.description,
+    image: safeImageUrl(item.images?.[0], fallbackImage),
+  };
+}
 
 export function MustSeeAttractions() {
-  const desktopSectionRef = useRef<HTMLElement>(null);
-  const mobileSectionRef = useRef<HTMLElement>(null);
-  const [desktopVisible, setDesktopVisible] = useState(false);
-  const [mobileVisible, setMobileVisible] = useState(false);
+  const href = useLocaleHref();
+  const [lead, setLead] = useState<Attraction>(LEAD);
+  const [more, setMore] = useState<Attraction[]>(MORE);
 
   useEffect(() => {
-    const makeObserver = (setVisible: (v: boolean) => void) =>
-      new IntersectionObserver(
-        (entries) => {
-          entries.forEach((entry) => {
-            // Toggle both ways so the animation replays every time the
-            // section scrolls into view, whether scrolling down or back up.
-            // This also fires immediately on mount if the section is
-            // already in the viewport on page load/refresh.
-            setVisible(entry.isIntersecting);
-          });
-        },
-        { threshold: 0.15, rootMargin: '0px 0px -10% 0px' }
-      );
-
-    const desktopObserver = makeObserver(setDesktopVisible);
-    const mobileObserver = makeObserver(setMobileVisible);
-
-    if (desktopSectionRef.current) desktopObserver.observe(desktopSectionRef.current);
-    if (mobileSectionRef.current) mobileObserver.observe(mobileSectionRef.current);
-
-    return () => {
-      desktopObserver.disconnect();
-      mobileObserver.disconnect();
-    };
+    const controller = new AbortController();
+    attractionsApi
+      .list({ per_page: 4, is_available: true, sort_by: 'created_at', sort_order: 'desc' }, controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted || !res.items?.length) return;
+        const [first, ...rest] = res.items;
+        if (first) {
+          setLead(mapApiToHighlight(first, LEAD.image));
+        }
+        if (rest.length > 0) {
+          setMore(rest.slice(0, 3).map((item, idx) => mapApiToHighlight(item, MORE[idx % MORE.length].image)));
+        }
+      })
+      .catch(() => {
+        // Keep curated fallback items if API is unavailable.
+      });
+    return () => controller.abort();
   }, []);
 
   return (
-    <>
-      <style jsx>{`
-        @keyframes attractionsFadeUp {
-          0% {
-            opacity: 0;
-            transform: translateY(24px);
-          }
-          100% {
-            opacity: 1;
-            transform: translateY(0);
-          }
-        }
-        @keyframes attractionsInLeft {
-          0% {
-            opacity: 0;
-            transform: translateX(-160px) scale(0.94);
-          }
-          100% {
-            opacity: 1;
-            transform: translateX(0) scale(1);
-          }
-        }
-        @keyframes attractionsInRight {
-          0% {
-            opacity: 0;
-            transform: translateX(160px) scale(0.94);
-          }
-          100% {
-            opacity: 1;
-            transform: translateX(0) scale(1);
-          }
-        }
-        @keyframes attractionsInTop {
-          0% {
-            opacity: 0;
-            transform: translateY(-120px) scale(0.94);
-          }
-          100% {
-            opacity: 1;
-            transform: translateY(0) scale(1);
-          }
-        }
-        @keyframes attractionsInBottomLeft {
-          0% {
-            opacity: 0;
-            transform: translate(-90px, 90px) scale(0.94);
-          }
-          100% {
-            opacity: 1;
-            transform: translate(0, 0) scale(1);
-          }
-        }
-        @keyframes attractionsInBottomRight {
-          0% {
-            opacity: 0;
-            transform: translate(90px, 90px) scale(0.94);
-          }
-          100% {
-            opacity: 1;
-            transform: translate(0, 0) scale(1);
-          }
-        }
-
-        .attr-anim {
-          opacity: 0;
-          transform: translateY(24px);
-        }
-        .attr-anim.is-visible {
-          animation: attractionsFadeUp 0.8s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-        }
-
-        /* Each attr-tile-* class lives on its own dedicated wrapper. It
-           never shares an element with anything that also animates
-           transform (hover lifts, active states, etc), so the entrance
-           animation's fill-mode: forwards can never block a later
-           hover/press transition on that same element. */
-        .attr-tile-left,
-        .attr-tile-right,
-        .attr-tile-top,
-        .attr-tile-bottom-left,
-        .attr-tile-bottom-right {
-          opacity: 0;
-        }
-        .attr-tile-left {
-          transform: translateX(-160px) scale(0.94);
-        }
-        .attr-tile-right {
-          transform: translateX(160px) scale(0.94);
-        }
-        .attr-tile-top {
-          transform: translateY(-120px) scale(0.94);
-        }
-        .attr-tile-bottom-left {
-          transform: translate(-90px, 90px) scale(0.94);
-        }
-        .attr-tile-bottom-right {
-          transform: translate(90px, 90px) scale(0.94);
-        }
-        .attr-tile-left.is-visible {
-          animation: attractionsInLeft 0.9s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
-        }
-        .attr-tile-right.is-visible {
-          animation: attractionsInRight 0.9s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
-        }
-        .attr-tile-top.is-visible {
-          animation: attractionsInTop 0.9s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
-        }
-        .attr-tile-bottom-left.is-visible {
-          animation: attractionsInBottomLeft 0.9s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
-        }
-        .attr-tile-bottom-right.is-visible {
-          animation: attractionsInBottomRight 0.9s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
-        }
-
-        .attr-card-shell {
-          transition: transform 0.4s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.4s ease;
-        }
-        .group:hover .attr-card-shell {
-          transform: translateY(-6px);
-          box-shadow: 0 24px 44px -18px rgba(0, 0, 0, 0.4);
-        }
-        .attr-badge {
-          transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
-        }
-        .group:hover .attr-badge {
-          transform: scale(1.06);
-        }
-        .attr-mobile-card {
-          transition: transform 0.2s ease, box-shadow 0.35s ease;
-        }
-        .attr-mobile-card:active {
-          transform: scale(0.98);
-          box-shadow: 0 8px 20px -10px rgba(0, 0, 0, 0.3);
-        }
-        .attr-teaser-tile {
-          transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.3s ease;
-        }
-        .attr-teaser-tile:hover {
-          transform: translateY(-4px);
-        }
-        .attr-teaser-tile:active {
-          transform: scale(0.95);
-        }
-        .attr-teaser-icon {
-          transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
-        }
-        .attr-teaser-tile:hover .attr-teaser-icon {
-          transform: scale(1.1) rotate(-4deg);
-        }
-
-        @media (prefers-reduced-motion: reduce) {
-          .attr-anim,
-          .attr-tile-left,
-          .attr-tile-right,
-          .attr-tile-top,
-          .attr-tile-bottom-left,
-          .attr-tile-bottom-right {
-            animation: none !important;
-            opacity: 1 !important;
-            transform: none !important;
-          }
-          .attr-card-shell,
-          .attr-badge,
-          .attr-mobile-card,
-          .attr-teaser-tile,
-          .attr-teaser-icon {
-            transition: none !important;
-          }
-        }
-      `}</style>
-
-      {/* DESKTOP MUST-SEE ATTRACTIONS SECTION */}
-      <section
-        ref={desktopSectionRef}
-        className="hidden md:block bg-surface-container-low py-section-gap px-container-padding-mobile md:px-container-padding-desktop"
-        id="desktop-attractions"
-      >
-        <div className="max-w-7xl mx-auto">
-          <div className={`attr-anim text-center mb-16 ${desktopVisible ? 'is-visible' : ''}`}>
-            <h2 className="font-headline-lg text-headline-lg text-on-surface mb-4">Must-See Attractions</h2>
-            <p className="text-on-surface-variant max-w-2xl mx-auto">Selected heritage sites and natural wonders that define the soul of Ghana.</p>
-          </div>
-
-          <div className="bento-grid">
-            {/* Kakum National Park */}
-            <Link
-              href="/attractions/kakum-national-park"
-              className={`attr-tile-left col-span-2 row-span-2 relative rounded-2xl overflow-hidden group shadow-lg border border-outline-variant/20 cursor-pointer block ${desktopVisible ? 'is-visible' : ''}`}
-              style={{ animationDelay: desktopVisible ? '0.1s' : undefined }}
+    <section aria-labelledby="attractions-title" className="grain relative overflow-hidden bg-sand/70 py-20 md:py-28">
+      <div className="kente-rule absolute inset-x-0 top-0 opacity-85" aria-hidden="true" />
+      <div className="mx-auto max-w-7xl px-container-padding-mobile md:px-10 lg:px-container-padding-desktop">
+        <Reveal className="mb-10 flex flex-col gap-4 md:mb-14 md:flex-row md:items-end md:justify-between">
+          <div>
+            <p className="eyebrow mb-4 text-brown">The editors&rsquo; shortlist</p>
+            <h2
+              id="attractions-title"
+              className="max-w-2xl font-display text-[34px] font-medium leading-[1.05] tracking-tight text-ink md:text-[52px]"
             >
-              <div className="attr-card-shell w-full h-full">
-                <div
-                  className="w-full h-full bg-cover bg-center transition-transform duration-1000 group-hover:scale-105"
-                  style={{
-                    backgroundImage: `url('https://lh3.googleusercontent.com/aida-public/AB6AXuC_1MffuMUqkEqkEZvUISUOBwm_ylomb9BbGiM4u1O4ehcBksA1wfonv9OXh89FkuEvEqzF_pqAMfFgNoMHsshnTfV-HPSalk11N-lMWnNdB0Vw3eIgZgA5zg0JBqIjO-IZPwSRTY_LbHzmryQUWz_b-wpc4kkiQQED-MuHb_lJ6-Lqjk4Btw8jbletzf4T-NmNuEYz-5oeUQR9J17BuHI_IjK2yp71usfxAY6T1inWMkoiDUpeA4yNPjjnDncA5y_KVEaiArNk6BZb')`,
+              Four places we&rsquo;d send our own family first.
+            </h2>
+          </div>
+          <Link
+            href={href('/attractions')}
+            className="press group inline-flex shrink-0 items-center gap-2 rounded-full border border-brown/20 bg-surface-container-lowest px-5 py-2.5 text-[14px] font-medium text-ink shadow-soft transition-all hover:border-primary hover:text-primary"
+          >
+            <span>See all 312 sites</span>
+            <span
+              className="material-symbols-outlined text-[18px] text-primary transition-transform duration-300 group-hover:translate-x-0.5"
+              aria-hidden="true"
+            >
+              arrow_forward
+            </span>
+          </Link>
+        </Reveal>
+
+        <div className="grid gap-10 lg:grid-cols-12 lg:gap-12">
+          {/* Lead story */}
+          <Reveal as="article" className="lg:col-span-7">
+            <Link href={href(`/attractions/${lead.id}`)} className="card-lift group block rounded-3xl border border-outline-variant/70 bg-surface-container-lowest p-3 shadow-card focus-visible:outline-none">
+              <div className="img-zoom relative aspect-[4/5] overflow-hidden rounded-2xl bg-surface-container ring-primary/40 ring-offset-2 ring-offset-surface group-focus-visible:ring-2 sm:aspect-[4/3]">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={encodeURI(lead.image)}
+                  alt={lead.name}
+                  onError={(e) => {
+                    const fallback = encodeURI(LEAD.image);
+                    if (e.currentTarget.src !== new URL(fallback, window.location.origin).href) {
+                      e.currentTarget.src = fallback;
+                    }
                   }}
+                  className="h-full w-full object-cover"
                 />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent" />
-                <div className="absolute bottom-8 left-8">
-                  <span className="attr-badge inline-block px-3 py-1 bg-secondary-container text-on-secondary-container rounded-full text-label-sm font-bold mb-3">
-                    ADVENTURE
+                <div aria-hidden="true" className="absolute inset-0 bg-gradient-to-t from-ink/75 via-ink/10 to-transparent" />
+                <span className="absolute left-4 top-4 inline-flex items-center gap-1.5 rounded-full bg-gold px-3.5 py-1 text-[12px] font-semibold text-ink shadow-soft md:left-5 md:top-5">
+                  <span className="material-symbols-outlined text-[14px]" style={{ fontVariationSettings: "'FILL' 1" }} aria-hidden="true">auto_awesome</span>
+                  Editor&rsquo;s pick
+                </span>
+                <div className="absolute inset-x-4 bottom-4 flex items-center justify-between text-[13px] md:inset-x-5 md:bottom-5">
+                  <Rating value={lead.rating} reviews={lead.reviews} invert />
+                  <span className="inline-flex items-center gap-1 rounded-full bg-ocean-deep/80 px-3 py-1 text-white backdrop-blur-sm">
+                    <span className="material-symbols-outlined text-[15px] text-ocean-sky" aria-hidden="true">
+                      schedule
+                    </span>
+                    {lead.duration}
                   </span>
-                  <h3 className="font-headline-md text-3xl text-white">Kakum Canopy Walk</h3>
-                  <p className="text-white/80 max-w-md mt-2">
-                    Walk above the trees and witness the biodiversity of one of West Africa&apos;s last remaining rainforests.
+                </div>
+              </div>
+
+              <div className="mt-5 grid gap-4 px-2 pb-2 md:grid-cols-[1fr_auto] md:gap-10">
+                <div>
+                  <p className="text-[12px] font-semibold uppercase tracking-[0.16em] text-primary">
+                    {lead.category} &middot; {lead.region}
+                  </p>
+                  <h3 className="mt-2 font-display text-[28px] font-medium leading-tight tracking-tight text-ink md:text-[34px]">
+                    <span className="link-underline">{lead.name}</span>
+                  </h3>
+                  <p className="mt-2.5 max-w-xl text-[15px] leading-relaxed text-on-surface-variant md:text-[16px]">
+                    {lead.blurb}
                   </p>
                 </div>
-              </div>
-            </Link>
-
-            {/* Cape Coast Castle */}
-            <Link
-              href="/attractions/cape-coast-castle"
-              className={`attr-tile-top col-span-2 row-span-1 relative rounded-2xl overflow-hidden group shadow-lg border border-outline-variant/20 cursor-pointer block ${desktopVisible ? 'is-visible' : ''}`}
-              style={{ animationDelay: desktopVisible ? '0.28s' : undefined }}
-            >
-              <div className="attr-card-shell w-full h-full">
-                <div
-                  className="w-full h-full bg-cover bg-center transition-transform duration-1000 group-hover:scale-105"
-                  style={{
-                    backgroundImage: `url('https://lh3.googleusercontent.com/aida-public/AB6AXuDAl_7iL_2M3m-DbM-CTIwLIQWMc5IzEz-o9VQD2724hsL3QfOpyOrFoJ-QS_tVqmLx4B3x5t2XL584bgAyjFz6zGBZbsAWJMhlRc-KPgudhEHnLTh7kRKNSHQO2S6ePgEzuGtnm0N6vR109XCXrSQ9uCJ3qHlC3DnKRU-dqPenuqn_9eJAsmd2nin9sFFswQ5QlRdMH0RIHT1kRi9751yHuA1yEGETpKrVosMpyBdzUOH9uDW_OYa1wNEA6dOtPzp21rHpjC-snv7s')`,
-                  }}
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/70 to-transparent" />
-                <div className="absolute bottom-6 left-6">
-                  <span className="attr-badge inline-block px-3 py-1 bg-tertiary-container text-on-tertiary-container rounded-full text-label-sm font-bold mb-2">
-                    HISTORY
+                <div className="flex items-center justify-between gap-4 border-t border-outline-variant/70 pt-4 text-[15px] md:flex-col md:items-end md:justify-start md:border-l md:border-t-0 md:pl-8 md:pt-1">
+                  <span className="flex flex-col md:items-end">
+                    <span className="text-[12px] text-on-surface-variant">From</span>
+                    <Price value={lead.price} />
                   </span>
-                  <h3 className="font-headline-md text-xl text-white">Cape Coast Castle</h3>
+                  <CreepyButton
+                    asSpan
+                    heightClassName="h-[42px]"
+                    className="shrink-0 rounded-full"
+                    coverClassName="border-transparent bg-ink px-5 text-[14px] font-medium text-white transition-colors duration-300 group-hover:bg-primary"
+                  >
+                    <span>View &amp; book</span>
+                    <span
+                      className="material-symbols-outlined text-[18px] text-gold transition-transform duration-300 group-hover:translate-x-0.5"
+                      aria-hidden="true"
+                    >
+                      arrow_forward
+                    </span>
+                  </CreepyButton>
                 </div>
               </div>
             </Link>
+          </Reveal>
 
-            {/* Mole National Park */}
-            <Link
-              href="/attractions/mole-national-park"
-              className={`attr-tile-right col-span-2 row-span-1 relative rounded-2xl overflow-hidden group shadow-lg border border-outline-variant/20 cursor-pointer block ${desktopVisible ? 'is-visible' : ''}`}
-              style={{ animationDelay: desktopVisible ? '0.46s' : undefined }}
-            >
-              <div className="attr-card-shell w-full h-full">
-                <div
-                  className="w-full h-full bg-cover bg-center transition-transform duration-1000 group-hover:scale-105"
-                  style={{
-                    backgroundImage: `url('https://lh3.googleusercontent.com/aida-public/AB6AXuDyDRh6mvMUN-lgFOJb07U4DpkLIzdlM9Ju7sbjn5gXT7USYho7m8GBps4KVAzAjq_oo-D3O5Q-CIMFrsjjX_TfguiPWq4XnAU6x0SwE2nGaYcyPjJEldprBggsyugDAejKgwGjRBmOyCAsouV_0gnhkLJ078mLy87k9o9OYQWNYuW1RmKh99V_rL1eiLIOY6z6ZPN1F1Pv0ADV3nC1PS5OghKAMXrZGVN7sc6qktS9Xv_uCOvm-xdgEHCs8gkqVJc0WRt7Lr5tGs8e')`,
-                  }}
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/70 to-transparent" />
-                <div className="absolute bottom-6 left-6">
-                  <span className="attr-badge inline-block px-3 py-1 bg-primary-container text-on-primary-container rounded-full text-label-sm font-bold mb-2">
-                    WILDLIFE
-                  </span>
-                  <h3 className="font-headline-md text-xl text-white">Mole Safari Experience</h3>
-                </div>
-              </div>
-            </Link>
+          {/* Also worth the drive */}
+          <div className="lg:col-span-5">
+            <Reveal delay={120}>
+              <p className="border-b border-brown/30 pb-3 text-[13px] font-semibold uppercase tracking-[0.16em] text-brown">
+                Also worth the drive
+              </p>
+            </Reveal>
+            <ol>
+              {more.map((a, i) => (
+                <Reveal as="li" key={a.id} delay={180 + i * 90} className="border-b border-outline-variant/80">
+                  <Link
+                    href={href(`/attractions/${a.id}`)}
+                    className="group flex gap-4 rounded-xl px-2 py-5 transition-colors hover:bg-surface-container-lowest/75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 md:gap-5 md:py-6"
+                  >
+                    <div className="img-zoom relative h-28 w-24 shrink-0 overflow-hidden rounded-xl border border-outline-variant/50 bg-surface-container md:h-32 md:w-28">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={encodeURI(a.image)}
+                        alt={a.name}
+                        onError={(e) => {
+                          const fallback = encodeURI(MORE[i % MORE.length].image);
+                          if (e.currentTarget.src !== new URL(fallback, window.location.origin).href) {
+                            e.currentTarget.src = fallback;
+                          }
+                        }}
+                        className="h-full w-full object-cover"
+                      />
+                    </div>
+                    <div className="flex min-w-0 flex-1 flex-col">
+                      <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-sunset">
+                        {a.category} &middot; {a.region}
+                      </p>
+                      <h3 className="mt-1 font-display text-[20px] font-medium leading-snug tracking-tight text-ink md:text-[22px]">
+                        <span className="link-underline">{a.name}</span>
+                      </h3>
+                      <p className="mt-1 line-clamp-2 text-[14px] leading-snug text-on-surface-variant">{a.blurb}</p>
+                      <div className="mt-auto flex flex-wrap items-center gap-x-4 gap-y-1 pt-2 text-[13px]">
+                        <Rating value={a.rating} reviews={a.reviews} />
+                        <Price value={a.price} />
+                      </div>
+                    </div>
+                  </Link>
+                </Reveal>
+              ))}
+            </ol>
+
+            <Reveal delay={420} className="mt-8">
+              <p className="text-[13px] font-medium text-brown">Or browse by what you&rsquo;re in the mood for</p>
+              <ul className="mt-3 flex flex-wrap gap-2">
+                {THEMES.map((t) => (
+                  <li key={t.label}>
+                    <Link
+                      href={href(`/attractions?q=${encodeURIComponent(t.label)}`)}
+                      className="press inline-flex items-center gap-1.5 rounded-full border border-outline-variant bg-surface-container-lowest px-3.5 py-2 text-[13px] font-medium text-ink shadow-soft transition-all hover:-translate-y-0.5 hover:border-primary/40 hover:bg-surface"
+                    >
+                      <span className={`material-symbols-outlined text-[18px] ${t.iconTone}`} aria-hidden="true">
+                        {t.icon}
+                      </span>
+                      {t.label}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </Reveal>
           </div>
         </div>
-      </section>
-
-      {/* MOBILE MUST-SEE ATTRACTIONS SECTION */}
-      <section ref={mobileSectionRef} className="md:hidden mt-section-gap px-container-padding-mobile" id="mobile-attractions">
-        <h3 className={`attr-anim font-headline-md text-headline-md text-on-surface mb-6 ${mobileVisible ? 'is-visible' : ''}`}>
-          Must-See Attractions
-        </h3>
-
-        <div className="flex flex-col gap-8">
-          {/* Attraction 1: Kakum */}
-          <div
-            className={`attr-tile-left ${mobileVisible ? 'is-visible' : ''}`}
-            style={{ animationDelay: mobileVisible ? '0.08s' : undefined }}
-          >
-            <Link
-              href="/attractions/kakum-national-park"
-              className="attr-mobile-card bg-surface-container-low rounded-3xl overflow-hidden border border-outline-variant/20 group cursor-pointer block"
-            >
-              <div className="aspect-video relative">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"
-                  src="https://lh3.googleusercontent.com/aida-public/AB6AXuBfF-vH1tSys3owFF3a-mhp_kSdmbzUe2jWZ1t09l590YIB3EXYD7154WY87eb2VkgUxMe1-MRjB8E5sQOcfjXNqbNQFA9Ju73pofXNF8-vIrH-GYRl8HMgY4uh760ioJbe2JVwzPsus3DUiA2yHd_1CDAuKRriNM1xuzn4o3q6LJs_e396yzIEv2Z3OKP-xQc1COROj98uTDeAXbYV4BZZXCXueI-cAfqXMc-DsomW2-Tn9Wx1-GlPQU4i3_0JCR5wtqUxU9ElVqGn"
-                  alt="Kakum Canopy Walk"
-                />
-                <div className="absolute top-4 right-4 bg-white/90 backdrop-blur px-3 py-1 rounded-full flex items-center gap-1 shadow-sm">
-                  <span className="material-symbols-outlined text-secondary text-[16px]" style={{ fontVariationSettings: "'FILL' 1" }}>star</span>
-                  <span className="text-on-surface font-label-sm">4.9</span>
-                </div>
-                <div className="absolute bottom-4 left-4">
-                  <span className="bg-primary text-on-primary font-label-sm px-3 py-1 rounded-full uppercase tracking-wider">Nature</span>
-                </div>
-              </div>
-              <div className="p-5 flex flex-col gap-2">
-                <div className="flex justify-between items-start">
-                  <h4 className="font-headline-md text-on-surface">Kakum Canopy Walk</h4>
-                  <p className="text-primary font-bold">₵45.00</p>
-                </div>
-                <p className="text-on-surface-variant font-body-md line-clamp-2">
-                  Experience the thrill of walking above the rainforest canopy at one of Ghana&apos;s most famous national parks.
-                </p>
-                <div className="flex items-center gap-4 mt-2">
-                  <div className="flex items-center gap-1 text-on-surface-variant">
-                    <span className="material-symbols-outlined text-[18px]" data-icon="schedule">schedule</span>
-                    <span className="font-label-sm">2-3 Hours</span>
-                  </div>
-                  <div className="flex items-center gap-1 text-on-surface-variant">
-                    <span className="material-symbols-outlined text-[18px]" data-icon="group">group</span>
-                    <span className="font-label-sm">All Ages</span>
-                  </div>
-                </div>
-              </div>
-            </Link>
-          </div>
-
-          {/* Attraction 2: Makola Market */}
-          <div
-            className={`attr-tile-right ${mobileVisible ? 'is-visible' : ''}`}
-            style={{ animationDelay: mobileVisible ? '0.3s' : undefined }}
-          >
-            <Link
-              href="/attractions/makola-market"
-              className="attr-mobile-card bg-surface-container-low rounded-3xl overflow-hidden border border-outline-variant/20 group cursor-pointer block"
-            >
-              <div className="aspect-video relative">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"
-                  src="https://lh3.googleusercontent.com/aida-public/AB6AXuCiB4aCTpXhhQv7-UKa_xEmGMMapmX4OSiKgPmsuhtrjGIbTu9GlNmItLI6p3JdWwGQkPOfzVSVu3-ZNvvNRcaHfzRKvqMPpi0TgdfJ4_mpFs5QoaUnfbnUwN5-ESi3d3FqpxE8cl2vJS9_5w_joR9H5KyHEMJnxYCaGfHM4bnwoURT-BHz_x3kTO0c3EXU7VtqvP9T3qp3Sqkj8dFSvpR1GRNrNosQeHo3Lipz1UuxnpArV1t2dlAc7mmo7hJf8nO4pYkUvbBYmm7D"
-                  alt="Makola Market Tour"
-                />
-                <div className="absolute top-4 right-4 bg-white/90 backdrop-blur px-3 py-1 rounded-full flex items-center gap-1 shadow-sm">
-                  <span className="material-symbols-outlined text-secondary text-[16px]" style={{ fontVariationSettings: "'FILL' 1" }}>star</span>
-                  <span className="text-on-surface font-label-sm">4.7</span>
-                </div>
-                <div className="absolute bottom-4 left-4">
-                  <span className="bg-secondary text-white font-label-sm px-3 py-1 rounded-full uppercase tracking-wider">Culture</span>
-                </div>
-              </div>
-              <div className="p-5 flex flex-col gap-2">
-                <div className="flex justify-between items-start">
-                  <h4 className="font-headline-md text-on-surface">Makola Market Tour</h4>
-                  <p className="text-primary font-bold">Free Entry</p>
-                </div>
-                <p className="text-on-surface-variant font-body-md line-clamp-2">
-                  Immerse yourself in the heartbeat of Accra. A sensory overload of colors, sounds, and authentic Ghanaian spirit.
-                </p>
-                <div className="flex items-center gap-4 mt-2">
-                  <div className="flex items-center gap-1 text-on-surface-variant">
-                    <span className="material-symbols-outlined text-[18px]" data-icon="schedule">schedule</span>
-                    <span className="font-label-sm">Flexible</span>
-                  </div>
-                  <div className="flex items-center gap-1 text-on-surface-variant">
-                    <span className="material-symbols-outlined text-[18px]" data-icon="local_activity">local_activity</span>
-                    <span className="font-label-sm">Shopping</span>
-                  </div>
-                </div>
-              </div>
-            </Link>
-          </div>
-        </div>
-
-        {/* Mobile Bento Teaser Tiles */}
-        <div className="mt-12 grid grid-cols-2 gap-4">
-          <div
-            className={`attr-tile-bottom-left col-span-1 ${mobileVisible ? 'is-visible' : ''}`}
-            style={{ animationDelay: mobileVisible ? '0.32s' : undefined }}
-          >
-            <Link
-              href="/attractions"
-              className="attr-teaser-tile bg-tertiary text-on-tertiary-container p-6 rounded-3xl flex flex-col justify-between h-48 shadow-lg shadow-tertiary/20 cursor-pointer"
-            >
-              <span className="attr-teaser-icon material-symbols-outlined text-[32px]" data-icon="restaurant">restaurant</span>
-              <h5 className="font-headline-md leading-tight">Taste the Heritage</h5>
-            </Link>
-          </div>
-          <div
-            className={`attr-tile-bottom-right col-span-1 ${mobileVisible ? 'is-visible' : ''}`}
-            style={{ animationDelay: mobileVisible ? '0.42s' : undefined }}
-          >
-            <Link
-              href="/attractions"
-              className="attr-teaser-tile bg-secondary-fixed text-on-secondary-fixed p-6 rounded-3xl flex flex-col justify-between h-48 shadow-lg shadow-secondary/20 cursor-pointer"
-            >
-              <span className="attr-teaser-icon material-symbols-outlined text-[32px]" data-icon="event">event</span>
-              <h5 className="font-headline-md leading-tight">Festivals &amp; Events</h5>
-            </Link>
-          </div>
-        </div>
-      </section>
-    </>
+      </div>
+    </section>
   );
 }

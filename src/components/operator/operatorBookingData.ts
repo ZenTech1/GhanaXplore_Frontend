@@ -1,5 +1,19 @@
 export type BookingStatus = 'Confirmed' | 'Pending' | 'Checked In' | 'Completed' | 'Cancelled';
 
+export const BOOKING_STATUSES: BookingStatus[] = ['Confirmed', 'Pending', 'Checked In', 'Completed', 'Cancelled'];
+
+/** Pill + dot classes for each status (shared by list and detail views). */
+export const bookingStatusTone: Record<BookingStatus, { pill: string; dot: string }> = {
+  Confirmed: { pill: 'bg-primary/10 text-primary', dot: 'bg-primary' },
+  Pending: { pill: 'bg-sunset-tint text-sunset', dot: 'bg-sunset' },
+  'Checked In': { pill: 'bg-ocean-tint text-ocean', dot: 'bg-ocean' },
+  Completed: { pill: 'bg-brown-tint text-brown', dot: 'bg-brown' },
+  Cancelled: { pill: 'bg-error/10 text-error', dot: 'bg-error' },
+};
+
+/** The demo "today" — bookings data is anchored to this date. */
+export const DEMO_TODAY = '2024-10-24';
+
 export interface Booking {
   id: string;
   guest: string;

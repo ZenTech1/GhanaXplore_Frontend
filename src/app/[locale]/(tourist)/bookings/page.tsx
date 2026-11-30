@@ -1,15 +1,25 @@
-// FR-11 to FR-16: booking list + queued-offline bookings surface here.
-// Wire this up once the booking creation flow (with QR ticket display) exists.
+// Tourist bookings are loaded from the API; locally queued offline bookings
+// remain available from IndexedDB and sync when the device reconnects.
 import { setRequestLocale } from 'next-intl/server';
+import { HeaderNav } from '@/components/layout/HeaderNav';
+import { MobileBottomNav } from '@/components/layout/MobileBottomNav';
+import { Footer } from '@/components/layout/Footer';
+import { MyBookings } from '@/components/bookings/MyBookings';
 
 export default function BookingsPage({ params }: { params: { locale: string } }) {
   setRequestLocale(params.locale);
+
   return (
-    <main className="max-w-3xl mx-auto px-4 py-12">
-      <h1 className="font-display text-3xl">My Bookings</h1>
-      <p className="text-text-muted mt-2">
-        Placeholder — list confirmed bookings + any queued offline bookings from IndexedDB here.
-      </p>
-    </main>
+    <div className="bg-background text-on-surface font-body min-h-screen">
+      <HeaderNav />
+
+      <main>
+        <MyBookings />
+      </main>
+
+      <Footer />
+
+      <MobileBottomNav />
+    </div>
   );
 }
